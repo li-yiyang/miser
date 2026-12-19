@@ -78,7 +78,15 @@ EM_JS(void, exchange, (int op, struct slot *slots, unsigned count), {
         JS_OP_EQ = 15, JS_OP_METHOD_CALL = 16, JS_OP_CALLBACK_ARGS = 17;
     const state = Module['miserJffi'] || (Module['miserJffi'] = {
         refs: new Map([[0, null], [1, undefined]]), next: 2,
-        decode: new TextDecoder('utf-8', {ignoreBOM: true}), frame: null
+        decode: new TextDecoder('utf-8', {ignoreBOM: true}), frame: null,
+        // Scope the frame to each Wasm entry, including Asyncify rewinds.
+        // Another event can run before the dispatch promise settles.
+        withFrame(frame, fn, ...args) {
+            const previous = this.frame;
+            this.frame = frame;
+            try { return fn(...args); }
+            finally { this.frame = previous; }
+        }
     });
     const base = slots >>> 2;
     const args = [];
@@ -136,13 +144,14 @@ EM_JS(void, exchange, (int op, struct slot *slots, unsigned count), {
                 if (state !== Module['miserJffi']) throw new Error('Expired Lisp world');
                 // Events must not re-enter an interpreter suspended in a file operation.
                 if (Module['miserFileWait']) return Module['miserFileWait'].then(() => callback(...values));
-                const previous = state.frame;
-                const frame = state.frame = {values};
-                try {
-                    if (!_jffi_dispatch(a, values.length)) throw new Error('Lisp callback failed');
+                const frame = {values};
+                function reply(ok) {
+                    if (!ok) throw new Error('Lisp callback failed');
                     if (frame.error !== undefined) throw new Error(frame.error);
                     return frame.reply;
-                } finally { state.frame = previous; }
+                }
+                const ok = state.withFrame(frame, _jffi_dispatch, a, values.length);
+                return frame.done ? frame.done.then(reply) : reply(ok);
             };
             if (typeof FinalizationRegistry !== 'undefined') {
                 if (!state.registry) state.registry = new FinalizationRegistry(function release(id) {

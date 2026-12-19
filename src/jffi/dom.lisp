@@ -2,6 +2,7 @@
   (require "jffi"))
 
 (defpackage #:jffi/dom
+  (:nicknames #:dom)
   (:use #:cl)
   (:export
    #:dom

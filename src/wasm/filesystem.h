@@ -1,6 +1,5 @@
-/* Browser only. Keep ordinary MEMFS operations synchronous, including hits
- * while executing a synchronous JFFI callback. A cache miss can suspend the
- * interpreter, but never unwind through a JS -> Lisp callback frame. */
+/* Browser only. Keep MEMFS hits synchronous. Asyncify can resume a browser
+ * event's Wasm entry point, but not an intervening JavaScript call. */
 #include <emscripten.h>
 
 EM_JS(int, miser_web_file, (const char *operation, const char *path, const char *other, int fd), {
@@ -18,9 +17,17 @@ EM_JS(int, miser_web_file, (const char *operation, const char *path, const char 
             return;
         }
         if (!work) return wake(0);
-        if (Module['miserJffi']?.frame) {
-            fail(new Error('Asynchronous file access in a synchronous JFFI callback'));
-            return;
+        const state = Module['miserJffi'];
+        const frame = state?.frame;
+        if (frame) {
+            if (Asyncify.exportCallStack.length !== 1) {
+                fail(new Error('Asynchronous file access in a reentrant JFFI callback'));
+                return;
+            }
+            // One dispatch can suspend repeatedly. whenDone tracks the final
+            // Wasm return, unlike miserFileWait which tracks just this operation.
+            if (!frame.done) frame.done = Asyncify.whenDone();
+            wake = state.withFrame.bind(state, frame, wake);
         }
         Module['miserFileWait'] = work().then(() => {
             Module['miserFileWait'] = null;

@@ -66,10 +66,14 @@ cache and user files. Without OPFS, runtime assets still load from the
 network, but the user directory is read-only.
 
 The browser build uses Asyncify to suspend synchronous Lisp file operations
-while waiting for browser I/O. Load any required modules and files before
-entering a synchronous `j:lambda` callback: a callback cannot itself suspend
-for network or OPFS I/O. Events arriving during a suspended file operation
-are deferred until the interpreter resumes.
+while waiting for browser I/O. A browser event callback can load a module
+with `(require "jffi-dom")` or access OPFS. If it suspends, the JavaScript
+caller gets a Promise for the result. Events arriving while Lisp is suspended
+are deferred and also return Promises. Otherwise callbacks return synchronously.
+
+A callback invoked synchronously **from Lisp through JavaScript** (for example,
+by `Array.map` inside `j:call`) cannot suspend. Load any modules or files it
+needs before making the call.
 
 ### Values
 

@@ -70,12 +70,51 @@ async function test(browser) {
         (with-open-file (s "OPFS:DATA;TEST.TXT" :direction :output) (write-line "hello" s))
         (with-open-file (s "OPFS:DATA;TEST.TXT" :direction :output :if-exists :supersede)
           (write-line "updated" s))`, boot);
+    // A failed nested REQUIRE must leave the parent retryable in the same VM.
     await run(`
+        (with-open-file (s "OPFS:PARENT.LISP" :direction :output)
+          (write-line "(require :child) (provide :parent)" s))
+        (with-open-file (s "OPFS:CHILD.LISP" :direction :output)
+          (print '(unless *ready* (error "child failed")) s)
+          (print '(provide :child) s))`, []);
+    await run(`
+        (push #p"/opfs/" miser-ext:*module-directories*)
+        (defvar *ready* nil)
+        (setf #j:requireParent (j:lambda (*ready*) (require :parent)))`, []);
+    await assert.rejects(page.evaluate(() => requireParent(false)), /child failed/);
+    assert.equal(await page.evaluate(() => requireParent(true)), true);
+    assert.equal(await page.evaluate(() => requireParent(false)), false);
+    // Like the browser REPL, enter Lisp from JS after startup, not via J:CALL.
+    // Start another async callback from a microtask queued during rewind.
+    await run(`
+        (setf #j:saveNote (j:lambda ()
+                          (with-open-file (s "OPFS:DATA;NOTE.TXT" :direction :output)
+                            (write-line "saved" s))
+                          (error "after save")))
+        (setf #j:loadDom (j:lambda (x)
+                         (when (require "jffi-dom")
+                           (with-open-file (s "OPFS:DATA;TEST.TXT")
+                             (assert (equal (read-line s) "updated")))
+                           (j:eval "queueMicrotask(() => {
+                              globalThis.saved = saveNote().catch(e => e.message);
+                            })"))
+                         (assert (find-package :dom))
+                         (j:call (j:lambda (n) (+ n 1)) x)))`, []);
+    assert.deepEqual(await page.evaluate(async () => {
+        const first = loadDom(41);
+        const queued = loadDom(42);
+        return [await first, await queued, loadDom(43)];
+    }), [42, 43, 44]);
+    assert.match(await page.evaluate(() => saved), /after save/);
+    assert.deepEqual(requests, ['jffi-dom.tape']);
+    await run(`
+        (with-open-file (s "OPFS:DATA;NOTE.TXT") (assert (equal (read-line s) "saved")))
+        (delete-file "OPFS:DATA;NOTE.TXT")
         (assert (directory "OPFS:DATA;*.TXT"))
         (with-open-file (s "OPFS:DATA;TEST.TXT") (assert (equal (read-line s) "updated")))
         (rename-file "OPFS:DATA;TEST.TXT" "OPFS:DATA;OTHER.TXT")
         (require "jffi-dom") (require "jffi-dom")
-        (assert (dom:? "body"))`, ['jffi-dom.tape']);
+        (assert (dom:? "body"))`, []);
     await run(`
         (assert (not (probe-file "OPFS:DATA;TEST.TXT")))
         (delete-file "OPFS:DATA;OTHER.TXT")
