@@ -1,0 +1,312 @@
+# JFFI: JavaScript FFI
+
+JavaScript FFI for the Miser Wasm build.
+
+## Packages
+
++ `JFFI` (nickname `J`)
+  + `JFFI/CORE` — core JS interop
+  + `JFFI/CONSOLE` — JS console as a `character-output-stream` via `miser-gray`
++ `JFFI/DOM` (nicknames `DOM`, `JFFI.DOM`)
+  + lazy DOM module, load with `(require "jffi-dom")`
+
+## Usage
+
+### Build
+
+```sh
+make wasm      # browser: build/miser.js, build/miser.wasm, build/miser.data
+make wasm-node # node.js: build/miser-node.js, build/miser-node.wasm
+make test-jffi # node.js smoke test
+```
+
+### Values
+
+|Lisp value                                    |JavaScript value   |
+|----------------------------------------------|-------------------|
+|`nil`                                         |`false`            |
+|`t`                                           |`true`             |
+|`j:+null+`                                    |`null`             |
+|`j:+undefined+`                               |`undefined`        |
+|`(integer -9007199254740991 9007199254740991)`|Number             |
+|integer outside safe range                    |error              |
+|other numbers (floats)                        |Number             |
+|string                                        |String, UTF-8      |
+|JFFI reference                                |referenced JS value|
+
+```lisp
+(j:oget #j:Math "missing") ; => j:+undefined+
+(j:eval "null")            ; => j:+null+
+(j:eval "1.5")             ; => 1.5d0
+(j:eval "3.0")             ; => 3
+(j:eval "-0.0")            ; => -0.0d0
+(j:eval "9007199254740992") ; => 9007199254740992d0
+```
+
+All other JS values (arrays, objects, functions, promises, DOM nodes, symbols,
+BigInts) stay as opaque JFFI references.
+
+### Reader macro `#j:`
+
+```lisp
+#j:document              ; globalThis.document
+#j:document:title        ; document.title
+#j:window:location:href  ; window.location.href
+#j:arr:0                 ; arr[0]
+#j:arr:0:name            ; arr[0].name
+#j:arr:i                 ; arr.i (literal key "i", not a variable)
+(setf #j:document:title "Hello World")
+(setf #j:arr:0 42)
+```
+
+`#j:` is enabled when JFFI loads. A decimal segment is an index; for a computed
+index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
+
+## Exported API
+
+### JFFI
+
++ `(j:eval EXPRESSION)` **Function**
+
+  ```lisp
+  (j:eval "1 + 2 * 4") ; => 9
+  (j:eval "document.title") ; => global document.title
+  ```
+
++ `(j:oget OBJECT &rest PROPERTIES)` **Function** / `(setf (j:oget ...) VALUE)`
+
+  ```lisp
+  (j:oget event "type")              ; property
+  (j:oget #j:arr 0)                  ; numeric index
+  (j:oget #j:arr 0 "name")           ; chained properties
+  (j:oget (j:oget obj "a") "b")      ; same as (j:oget obj "a" "b")
+  (j:oget obj)                       ; no keys => obj
+  (setf (j:oget obj "theme") "dark") ; write property
+  (setf (j:oget obj "settings" "theme") "dark")
+  ```
+
+  `#j:` is shorthand for property chains rooted at `globalThis`:
+
+  ```lisp
+  #j:document:title                  ; globalThis.document.title
+  ```
+
++ `(j:call FUNCTION &rest ARGS)` **Function** / **Compiler Macro**
+
+  ```lisp
+  (j:call #j:Math:floor 3.4)              ; => 3, receiver is Math
+  (j:call #j:console:log "Hello")         ; console.log("Hello")
+  (j:call #j:document:querySelector "#app") ; receiver is document
+
+  (let ((arr #j:arr) (method "push") (value 4))
+    (j:call (j:oget arr method) value))   ; dynamic method, receiver is arr
+
+  ;; Extracted method value: no implicit receiver.
+  (let ((q #j:document:querySelector))
+    (j:call q "#app"))                    ; this is undefined
+
+  ;; Lisp functions fall back to FUNCALL.
+  (j:call #'+ 1 2)                        ; => 3
+  (j:call #'(lambda (x) (* x 2)) 3)       ; => 6
+  (apply #'j:call #j:Math:max '(1 2 3))   ; => 3
+  ```
+
+  Direct `#j:` / `(j:oget ...)` paths preserve the receiver. With constant or
+  plain variable arguments the path traversal and call fuse into one bridge
+  operation; other argument forms resolve the receiver and method before
+  evaluating arguments.
+
++ `(j:new CONSTRUCTOR &rest ARGS)` **Function**
+
+  ```lisp
+  (j:new #j:Date 2026 12 19) ; new Date(2026, 12, 19)
+  (j:new #j:Array 1 2 3)     ; new Array(1, 2, 3)
+  (j:new #j:Object)          ; new Object()
+  ```
+
++ `(j:typeof OBJECT)` **Function**
+
+  ```lisp
+  (j:typeof #j:Math)         ; => "object"
+  (j:typeof #j:Math:floor)   ; => "function"
+  (j:typeof "lisp string")   ; => (type-of "lisp string")
+  (j:typeof 42)              ; => (type-of 42)
+  ```
+
++ `(j:instanceof OBJECT CONSTRUCTOR)` **Function**
+
+  ```lisp
+  (j:instanceof (j:new #j:Date) #j:Date) ; => t
+  ```
+
++ `(j:in KEY OBJECT)` **Function**
+
+  ```lisp
+  (j:in "floor" #j:Math)   ; => t
+  (j:in "missing" #j:Math) ; => nil
+  ```
+
++ `(j:js-eq A B)` **Function**
+
+  ```lisp
+  (j:js-eq #j:Math (j:oget #j:globalThis "Math")) ; => t, JS ===
+  (j:js-eq j:+null+ j:+undefined+)                ; => nil
+  ```
+
++ `(j:lambda-callback FUNCTION)` **Function**
+
+  ```lisp
+  (let ((cb (j:lambda-callback (lambda (event) (print event)))))
+    (j:call #j:document:addEventListener "click" cb)
+    ;; keep CB to remove the same listener later
+    (j:call #j:document:removeEventListener "click" cb)
+    (j:release cb))
+  ```
+
++ `(j:lambda LAMBDA-LIST &body BODY)` **Macro**
+
+  ```lisp
+  (j:lambda (event) (print event))
+  ;; expands to
+  (j:lambda-callback (lambda (event) (print event)))
+
+  (j:call #j:setTimeout (j:lambda () (print :tick)) 100)
+  (setf #j:document:onclick (j:lambda (e) (print e)))
+  ```
+
++ `(j:release REFERENCE)` **Function**
+
+  ```lisp
+  (let ((obj (j:new #j:Object)))
+    (j:release obj) ; drop JS handle now; idempotent
+    (j:release obj))
+  ;; Without release, unreachable references are finalized by GC.
+  ```
+
++ `j:js-error` **Condition**
+
+  ```lisp
+  (handler-case
+      (j:eval "throw new Error('bad input')")
+    (j:js-error (condition)
+      (format t "~A" condition))) ; => JavaScript: Error: bad input
+  ```
+
++ `j:+null+` **Variable**
+
+  ```lisp
+  (j:js-eq j:+null+ (j:eval "null")) ; => t
+  (j:oget j:+null+ "prop")           ; signals j:js-error
+  ```
+
++ `j:+undefined+` **Variable**
+
+  ```lisp
+  (j:js-eq j:+undefined+ (j:oget #j:Math "missing")) ; => t
+  ```
+
+### JFFI/CONSOLE
+
++ `j:console-stream` **Class** — character output stream backed by `console.log`
+
+  ```lisp
+  (let ((s (make-instance 'j:console-stream)))
+    (write-string "hello " s)
+    (write-char #\newline s)          ; console.log("hello ")
+    (write-string "buffered" s)
+    (finish-output s)                 ; console.log("buffered")
+    (write-string "dropped" s)
+    (clear-output s))                 ; discard "dropped"
+  ```
+
++ `j:*console*` **Variable** — default `j:console-stream`
+
+  ```lisp
+  (format j:*console* "Hello ~A~%" "world") ; console.log("Hello world")
+  (write-string "same line" j:*console*)
+  (finish-output j:*console*)
+  ```
+
+  In the Wasm build, the output side of `*debug-io*` is `j:*console*`.
+
+### JFFI/DOM
+
+```lisp
+(require "jffi-dom") ; defines JFFI/DOM with nickname DOM
+```
+
++ `dom:dom` **Class**
+
+  ```lisp
+  (typep (dom:? "#app") 'dom:dom) ; => t
+  ```
+
++ `(dom:create-element TAG &key parent id class text src)` **Function**
+
+  ```lisp
+  (dom:create-element "p" :parent parent :id "msg" :class "item" :text "Hello")
+  ;; creates <p>, sets id/class/text/src, appends to parent
+  ```
+
++ `(dom:create-div &rest keys)` **Function**
++ `(dom:create-img &rest keys)` **Function**
++ `(dom:create-src &rest keys)` **Function**
++ `(dom:create-button &rest keys)` **Function**
++ `(dom:create-span &rest keys)` **Function**
+
+```lisp
+(dom:create-div :parent root :id "node" :class "item")
+(dom:create-button :parent node :text "Click")
+(dom:create-span :parent node)
+```
+
++ `(dom:query-select QUERY &optional ROOT)` **Function** — alias `dom:?`
+
+  ```lisp
+  (dom:query-select "#app")        ; root defaults to document
+  (dom:? ".item" node)             ; search inside node
+  (dom:? "#missing")               ; => nil
+  ```
+
++ `(dom:query-select-all QUERY &optional ROOT)` **Function**
+
+  ```lisp
+  (j:oget (dom:query-select-all ".item") "length") ; native NodeList
+  ```
+
++ `(dom:query-select-all! QUERY &optional ROOT)` **Function** — alias `dom:?!`
+
+  ```lisp
+  (length (dom:query-select-all! ".item")) ; => list of dom:dom
+  (dom:?! ".item" node)                    ; list for node's matches
+  ```
+
++ `(dom:parent NODE)` **Function**
+
+  ```lisp
+  (dom:parent img) ; parentElement as dom:dom or nil
+  ```
+
++ `(dom:style NODE PROPERTY)` **Function** / `(setf (dom:style NODE PROPERTY) VALUE)`
+
+  ```lisp
+  (dom:style node "color")        ; CSS property value
+  (setf (dom:style node "color") "red")
+  ```
+
++ `(dom:width NODE [VALUE])` **Function** — also `height`, `left`, `top`, `margin`
+
+  ```lisp
+  (dom:width node "3px")       ; set
+  (dom:width node)             ; get => "3px"
+  (setf (dom:width node) "4px") ; setf form
+  (dom:left node "10px")
+  (setf (dom:margin node) "1em")
+  ```
+
++ `(dom:hide NODE &optional HIDDEN)` **Function**
+
+  ```lisp
+  (dom:hide node)    ; node.hidden = true
+  (dom:hide node nil) ; node.hidden = false
+  ```

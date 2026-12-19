@@ -1268,6 +1268,16 @@ int prim_call(struct thread *th, unsigned prim, value *args, value *result)
         return status;
     }
     switch (prim) {
+    case MISER_PRIM_JFFI:
+#ifdef __EMSCRIPTEN__
+        {
+            extern int jffi_prim(struct thread *, value *, value *);
+            return jffi_prim(th, args, result);
+        }
+#else
+        *result = vm.nil;
+        return PRIM_OK;
+#endif
     case MISER_PRIM_WRITE_BYTES:
     case MISER_PRIM_READ_BYTES:
         return transfer(th, prim == MISER_PRIM_READ_BYTES, args, result);

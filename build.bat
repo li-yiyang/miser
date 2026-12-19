@@ -111,7 +111,7 @@ if not exist build mkdir build
 
 set VM_SRC=
 set LIB_SRC=
-for %%f in (src\vm\*.c) do (
+for %%f in (src\vm\*.c) do if /i not "%%~nxf"=="jffi.c" (
   set VM_SRC=!VM_SRC! %%f
   if /i not "%%~nxf"=="main.c" set LIB_SRC=!LIB_SRC! %%f
 )

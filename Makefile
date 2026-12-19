@@ -59,7 +59,8 @@ else
 STRICT  += -DMISER_NO_FFI
 endif
 
-VM_SRC   := $(wildcard src/vm/*.c)
+VM_SRC   := $(filter-out src/vm/jffi.c,$(wildcard src/vm/*.c))
+WASM_SRC := $(VM_SRC) src/vm/jffi.c
 VM_HDR   := $(wildcard src/vm/*.h)
 LIB_SRC  := $(filter-out src/vm/main.c,$(VM_SRC))
 TEST_SRC := $(wildcard tests/vm/*.c)
@@ -127,7 +128,7 @@ headers:
 check-headers: headers
 	git diff --exit-code -- src/vm/layout.h src/vm/opcodes.h src/vm/abi.h
 
-.PHONY: world subset release-world release bench-lisp wasm wasm-node test-xc test-lisp test-stripping test-subsets test-libraries test-host test-loop test-format test-pprint ansi-test self-host
+.PHONY: world subset release-world release bench-lisp wasm wasm-node test-jffi test-xc test-lisp test-stripping test-subsets test-libraries test-host test-loop test-format test-pprint ansi-test self-host
 
 # Build the cold world, build/cold.mir, with the cross-compiler.
 # The cross-compiled tapes go to build/xc/.
@@ -142,7 +143,7 @@ endif
 subset: build/miser-vm
 	$(SBCL) --script tools/build-world.lisp --implementation-subset "$(SUBSET)" $(SUBSET_FLAGS) $(SUBSET_LAYOUT)
 
-LISP_SRC := $(wildcard src/*.lisp src/*/*.lisp)
+LISP_SRC := $(filter-out src/jffi/%,$(wildcard src/*.lisp src/*/*.lisp))
 
 # Run cold initialization once and save the initialized REPL, build/miser.mir,
 # again only if the VM or the Lisp sources changed. Then, on Linux, record
@@ -181,8 +182,8 @@ build/miser: build/miser-vm build/miser.mir tools/build-executable.lisp
 # Node.js build, using Node's filesystem. The default is performance-oriented
 # (-O3), strips debug/symbol information, and stores the stripped web world
 # and the on-demand module tapes in Emscripten's filesystem. The browser build
-# omits the concurrency, thread, term, ffi, and prof module tapes; gray and
-# socket tapes are loaded from the filesystem on demand by REQUIRE.
+# omits concurrency, thread, term, native ffi and prof. JFFI and Gray load
+# at startup; sockets and JFFI/DOM load on demand.
 WASM_COMMON_FLAGS ?= -O3 -flto -std=c11 -DMISER_WASM32 -DMISER_NO_FFI \
 	-sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB -sASSERTIONS=0 -Wl,--strip-all
 WASM_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=web,worker \
@@ -190,12 +191,21 @@ WASM_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=web,worker \
 WASM_NODE_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=node \
 	-sNODERAWFS -sINCOMING_MODULE_JS_API=[] --closure 1
 
+JFFI_MODULES := build/modules/wasm/jffi.tape build/modules/wasm/jffi-dom.tape
+JFFI_SRC := src/jffi/core.lisp src/jffi/console.lisp
+
+build/modules/wasm/jffi.tape: build/modules/miser-gray.tape $(JFFI_SRC) tools/build-module.lisp
+	./build/miser-vm build/miser.mir tools/build-module.lisp $@ $(JFFI_SRC)
+
+build/modules/wasm/jffi-dom.tape: build/modules/wasm/jffi.tape src/jffi/dom.lisp tools/build-module.lisp
+	./build/miser-vm build/miser.mir -l $< tools/build-module.lisp $@ src/jffi/dom.lisp
+
 WEB_WORLD := build/miser-web.mir
 WEB_MODULES := $(filter-out build/modules/miser-concurrency.tape \
 	build/modules/miser-thread.tape build/modules/miser-term.tape \
 	build/modules/miser-ffi.tape build/modules/miser-prof.tape,$(MODULES))
 WASM_PRELOADS := --preload-file $(WEB_WORLD)@/miser/miser.mir \
-	$(foreach module,$(WEB_MODULES),--preload-file $(module)@/miser/modules/$(notdir $(module)))
+	$(foreach module,$(WEB_MODULES) $(JFFI_MODULES),--preload-file $(module)@/miser/$(module:build/%=%))
 
 wasm: build/miser.wasm
 
@@ -203,13 +213,13 @@ build/miser-web.mir: build/miser-vm build/miser.mir
 	./build/miser-vm --control-stack-size 16 build/miser.mir -e \
 	'(miser-exe:save-the-world "$(WEB_WORLD)" :exit t :keep-source-locations nil :keep-exe nil)'
 
-build/miser.wasm: $(VM_SRC) $(VM_HDR) $(WEB_WORLD) $(WEB_MODULES) | build
-	$(EMCC) $(WASM_FLAGS) $(WASM_PRELOADS) $(VM_SRC) -o build/miser.js
+build/miser.wasm: $(WASM_SRC) $(VM_HDR) $(WEB_WORLD) $(WEB_MODULES) $(JFFI_MODULES) src/jffi/scripts.js | build
+	$(EMCC) $(WASM_FLAGS) --pre-js src/jffi/scripts.js $(WASM_PRELOADS) $(WASM_SRC) -o build/miser.js
 
 wasm-node: build/miser-node.wasm
 
-build/miser-node.wasm: $(VM_SRC) $(VM_HDR) build/miser.mir | build
-	$(EMCC) $(WASM_NODE_FLAGS) $(VM_SRC) -o build/miser-node.js
+build/miser-node.wasm: $(WASM_SRC) $(VM_HDR) build/miser.mir $(JFFI_MODULES) | build
+	$(EMCC) $(WASM_NODE_FLAGS) $(WASM_SRC) -o build/miser-node.js
 
 build/modules/%.asd: modules/%.asd
 	mkdir -p $(@D)
@@ -261,6 +271,9 @@ test-pprint:
 test-lisp: build/miser-vm
 	$(SBCL) --script tests/lisp/build.lisp
 	./build/miser-vm --control-stack-size 16 build/test.mir
+
+test-jffi: wasm-node
+	node build/miser-node.js --control-stack-size 16 build/miser.mir -l tests/jffi.lisp
 
 # Save a program stripped at levels 1 and 2 as worlds, and at level 3 as an
 # executable, and run what was saved.

@@ -130,6 +130,11 @@ leave the program. Within another %RUN, just call FUNCTION."
         (t (let ((*running* t))
              (reinitialize)
              (lock-system-packages)
+             (when (%primitive 'jffi nil nil)
+               ;; Keep Wasm-only tapes out of the native module search path.
+               (push (merge-pathnames "wasm/" (first miser-ext:*module-directories*))
+                     miser-ext:*module-directories*)
+               (require "jffi"))
              (let ((code (with-exit-catch
                            (restart-case (funcall function)
                              (exit ()

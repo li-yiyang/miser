@@ -1132,7 +1132,9 @@
 #define MISER_PRIM_CLOS_LOOKUP_2 168
 /* Atomically install the file FROM at TO only if TO does not already exist, removing FROM on success and failing without modifying TO or FROM if TO exists; and return 0. */
 #define MISER_PRIM_OS_INSTALL_FILE 169
-#define MISER_PRIM_COUNT 170
+/* Execute a JavaScript bridge operation on Wasm. A NIL operation tests availability. */
+#define MISER_PRIM_JFFI 170
+#define MISER_PRIM_COUNT 171
 #define MISER_PRIM_WRITE_BYTES_ARGS 4
 #define MISER_PRIM_READ_BYTES_ARGS 4
 #define MISER_PRIM_EXIT_ARGS 1
@@ -1303,6 +1305,7 @@
 #define MISER_PRIM_CLOS_LOOKUP_1_ARGS 3
 #define MISER_PRIM_CLOS_LOOKUP_2_ARGS 4
 #define MISER_PRIM_OS_INSTALL_FILE_ARGS 2
+#define MISER_PRIM_JFFI_ARGS 2
 
 /* X(NAME, "name", number of arguments) */
 #define MISER_PRIMITIVE_LIST(X) \
@@ -1475,7 +1478,8 @@
     X(FNV1A_BYTES, "fnv1a-bytes", 3) \
     X(CLOS_LOOKUP_1, "clos-lookup-1", 3) \
     X(CLOS_LOOKUP_2, "clos-lookup-2", 4) \
-    X(OS_INSTALL_FILE, "os-install-file", 2)
+    X(OS_INSTALL_FILE, "os-install-file", 2) \
+    X(JFFI, "jffi", 2)
 
 /* Image roots. */
 /* The symbol NIL. */
