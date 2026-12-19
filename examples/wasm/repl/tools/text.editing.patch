@@ -1,0 +1,21 @@
+--- a/code/protocol.lisp
++++ b/code/protocol.lisp
+@@ -21 +21 @@
+-(defgeneric clone-cursor (cursor &rest initargs &key class &allow-other-keys)
++(defgeneric clone-cursor (cursor &rest initargs &key &allow-other-keys)
+--- a/code/search/operations.lisp
++++ b/code/search/operations.lisp
+@@ -134,4 +134,3 @@
+                 (defmethod e:perform ((target e:site) (operation (eql ',name))
+-                                      &rest args &key wrap-around)
+-                  (declare (ignore wrap-around))
++                                      &rest args)
+                   (apply (function ,name) target args))
+@@ -139,5 +138,5 @@
+                 (defmethod e:perform :after ((target    c:buffer)
+                                              (operation (eql ',name))
+-                                             &key wrap-around)
+-                  (declare (ignore wrap-around))
++                                             &rest args)
++                  (declare (ignore args))
+                   (update-buffer-for-search-state target)))))

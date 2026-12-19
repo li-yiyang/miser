@@ -79,6 +79,22 @@ by the browser terminal."))
 (defvar *current-package* (find-package "CL-USER")
   "The package used by the next form. JFFI callbacks have no dynamic bindings.")
 
+;;;; ED is a separate tape. The entry remains installed while the input
+;;;; handler is only active when an editor view is attached to the terminal.
+
+(defvar *ed-entry* nil)
+(defvar *editor* nil)
+(defvar *definitions* (make-hash-table :test 'eq))
+
+(defun enter-editor (&optional (target nil supplied-p))
+  (unless *ed-entry*
+    (load "MISER:ED.TAPE" :verbose nil))
+  (if supplied-p (funcall *ed-entry* target) (funcall *ed-entry*))
+  (values))
+
+(miser-ext:with-unlocked-packages (:cl)
+  (setf (symbol-function 'cl:ed) #'enter-editor))
+
 ;;;; Output stream backed by the browser terminal
 
 (defclass terminal-stream (miser-gray:fundamental-character-output-stream)
@@ -173,8 +189,17 @@ by the browser terminal."))
         (prin1 value output))
       (fresh-line output))))
 
+(defun defining-name (form)
+  (when (and (consp form)
+             (member (car form) '(defun defmacro defgeneric defclass defstruct
+                                  defvar defparameter defconstant deftype
+                                  define-condition define-symbol-macro)))
+    (let ((name (second form)))
+      (cond ((symbolp name) name)
+            ((eq (car form) 'defstruct) (car name))))))
+
 (defun evaluate-line (line)
-  "Read and evaluate every form in LINE, printing values on the terminal."
+  "Print each form's values and return true if the entire submission succeeded."
   (setq *package* *current-package*)
   (let ((*standard-output* *output-stream*)
         (*error-output* *output-stream*))
@@ -183,12 +208,20 @@ by the browser terminal."))
              (let ((input (make-string-input-stream line))
                    (end (list 'end)))
                (loop
-                 (let ((form (read input nil end)))
-                   (when (eq form end) (return))
-                   (%eval-and-print form *standard-output* t))))
+                 (let* ((start (file-position input))
+                        (form (read input nil end)))
+                   (when (eq form end) (return t))
+                   (%eval-and-print form *standard-output* t)
+                   ;; EVAL has no source file. Retain the actual defining form,
+                   ;; including spelling and comments, not a printed function.
+                   (let ((name (defining-name form)))
+                     (when name
+                       (setf (gethash name *definitions*)
+                             (subseq line start (file-position input))))))))
            (error (condition)
              (fresh-line *output-stream*)
-             (format *output-stream* "; Error: ~A~%" condition)))
+             (format *output-stream* "; Error: ~A~%" condition)
+             nil))
       (finish-output *output-stream*)
       (setq *current-package* *package*))))
 
@@ -280,6 +313,7 @@ by the browser terminal."))
     (nreverse parameters)))
 
 (defun handle-csi (parameters final)
+  (when *editor* (return-from handle-csi (funcall *editor* :csi final (first parameters))))
   (let ((first-parameter (first parameters)))
     (cond ((char= final #\A) (move-history -1) (draw-line))
           ((char= final #\B) (move-history 1) (draw-line))
@@ -325,7 +359,7 @@ by the browser terminal."))
     (emit (coerce (list #\Return #\Newline) 'string))
     (when (> (length line) 0)
       (evaluate-line line))
-    (emit (prompt-string))))
+    (unless *editor* (emit (prompt-string)))))
 
 (defun process-character (character)
   "Handle one decoded CHARACTER and update the escape parser state."
@@ -334,6 +368,7 @@ by the browser terminal."))
       (0
        (cond ((= code 27)
               (setq *escape-state* 1))
+             (*editor* (funcall *editor* :key character))
              ((or (= code 13) (= code 10))
               (finish-line))
              ((or (= code 127) (= code 8))
@@ -363,7 +398,8 @@ by the browser terminal."))
              ((= code (char-code #\O))
               (setq *escape-state* 3))
              (t
-              (setq *escape-state* 0))))
+              (setq *escape-state* 0)
+              (when *editor* (funcall *editor* :meta character)))))
       (2
        (if (char<= #\@ character #\~)
            (let ((parameters (parse-csi-parameters))
@@ -376,15 +412,8 @@ by the browser terminal."))
                (vector-push-extend character *escape-buffer*))
              (setq *escape-state* 2))))
       (3
-       (case (char-upcase character)
-         (#\A (move-history -1) (draw-line))
-         (#\B (move-history 1) (draw-line))
-         (#\C (when (< *cursor* (length *line*)) (incf *cursor*)) (draw-line))
-         (#\D (when (> *cursor* 0) (setf *cursor* (1- *cursor*))) (draw-line))
-         (#\H (setq *cursor* 0) (draw-line))
-         (#\F (setq *cursor* (length *line*)) (draw-line))
-         (t nil))
-       (setq *escape-state* 0))
+       (setq *escape-state* 0)
+       (handle-csi nil (char-upcase character)))
       (otherwise
        (setq *escape-state* 0)))
     nil))
@@ -394,8 +423,13 @@ by the browser terminal."))
 Xterm's EventEmitter always supplies a second, undefined argument."
   (declare (ignore ignored))
   (handler-case
-      (loop for character across data do (process-character character))
+      (progn
+        (loop for character across data do (process-character character))
+        (when *editor* (funcall *editor* :draw)))
     (error (condition)
+      (setq *escape-state* 0)
+      (when *editor*
+        (return-from handle-input-string (funcall *editor* :error condition)))
       (emit (format nil "~C~C; Input error: ~A~C~C"
                     #\Return #\Newline condition #\Return #\Newline))
       (setf (fill-pointer *line*) 0)
@@ -405,7 +439,7 @@ Xterm's EventEmitter always supplies a second, undefined argument."
 
 (defun handle-resize ()
   "Redraw the prompt and current input after a terminal resize."
-  (handler-case (redraw-after-resize)
+  (handler-case (if *editor* (funcall *editor* :draw) (redraw-after-resize))
     (error (condition)
       (emit (format nil "~C~C; Resize error: ~A~%" #\Return #\Newline condition))))
   nil)
@@ -440,6 +474,3 @@ Xterm's EventEmitter always supplies a second, undefined argument."
 (defun start ()
   "Alias for MAIN."
   (main))
-
-;; Loading the tape starts the REPL.
-(main)

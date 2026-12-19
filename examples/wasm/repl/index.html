@@ -43,6 +43,10 @@ var Module = (() => {
     const fitAddon = new FitAddon.FitAddon();
     term.loadAddon(fitAddon);
     term.open(document.getElementById('terminal'));
+    // Option is Meta in ED, but still types Unicode at the REPL prompt.
+    term.buffer.onBufferChange(buffer => {
+        term.options.macOptionIsMeta = buffer.type === 'alternate';
+    });
     term.write('\x1b[?25lloading...');
 
     function fit() {
@@ -58,6 +62,8 @@ var Module = (() => {
     // Arrow functions deliberately ignore `this`, so Lisp can call the
     // extracted method functions through JFFI without a receiver.
     window.miserTerminal = {
+        get rows() { return term.rows; },
+        get cols() { return term.cols; },
         write: text => term.write(String(text)),
         onData: callback => term.onData(callback),
         onResize: callback => term.onResize(() => callback()),
@@ -73,7 +79,7 @@ var Module = (() => {
     };
 })();
 </script>
-<script type="text/common-lisp">(load "MISER:REPL.TAPE")</script>
+<script type="text/common-lisp">(load "MISER:REPL.TAPE") (repl:main)</script>
 <script src="js/miser.js" defer></script>
 </body>
 </html>
