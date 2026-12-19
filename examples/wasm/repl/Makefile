@@ -23,7 +23,9 @@ build/miser.mir: $(ROOT)/src/wasm/filesystem.lisp
 	cd $(ROOT) && ./build/miser-vm --control-stack-size 16 build/miser.mir \
 		-l src/wasm/filesystem.lisp -e '(miser-exe:save-the-world "$(abspath $@)" :exit t :keep-source-locations t :keep-exe nil)'
 
-build/sources: tools/sources.lisp tools/fetch.sh tools/text.editing.patch
+build/sources: tools/sources.lisp tools/fetch.sh tools/text.editing.patch tools/incrementalist.patch \
+               $(ROOT)/tests/bench/deps/trivial-gray-streams/miser.patch \
+               $(ROOT)/tests/bench/deps/trivial-garbage/miser.patch
 	sh tools/fetch.sh
 	$(SBCL) --script tools/sources.lisp > $@.tmp
 	mv $@.tmp $@
@@ -37,20 +39,27 @@ build/core.tape: build/sources $(ROOT)/build/miser.mir Makefile
 	cd $(ROOT) && xargs -n 4096 $(VM) -e '(setf miser-ext:*source-tracking-policy* nil)' \
 		tools/build-module.lisp "$(abspath $@)" < "$(abspath build/sources)"
 
-build/ed.tape: src/ed.lisp build/core.tape build/repl.tape
+build/ip.tape: build/core.tape tools/spell.lisp
+	cd $(ROOT) && xargs -n 4096 $(VM) -l "$(abspath build/core.tape)" \
+		-e '(setf miser-ext:*source-tracking-policy* nil)' tools/build-module.lisp \
+		"$(abspath $@)" < "$(abspath build/lisp-sources)"
+
+EDITOR := src/ed.lisp src/syntax.lisp src/completion.lisp
+build/ed.tape: $(EDITOR) build/ip.tape build/repl.tape
 	cd $(ROOT) && $(VM) -l "$(abspath build/repl.tape)" -l "$(abspath build/core.tape)" \
-		-e '(compile-file "examples/wasm/repl/src/ed.lisp" :output-file "$(abspath build/frontend.tape)")' \
-		-e '(miser-ext:concatenate-tapes "$(abspath $@)" (list "$(abspath build/core.tape)" "$(abspath build/frontend.tape)") :if-exists :supersede)'
+		-l "$(abspath build/ip.tape)" tools/build-module.lisp "$(abspath build/frontend.tape)" \
+		$(addprefix examples/wasm/repl/,$(EDITOR))
+	cd $(ROOT) && $(VM) -e '(miser-ext:concatenate-tapes "$(abspath $@)" (list "$(abspath build/core.tape)" "$(abspath build/ip.tape)" "$(abspath build/frontend.tape)") :if-exists :supersede)'
 
 assets: build/miser.mir build/ed.tape
 	rm -rf $(WWW)
 	mkdir -p $(WWW)/js $(WWW)/miser
-	cp index.html $(WWW)/
+	cp index.html build/deps/spell-*/english.LICENSE $(WWW)/
 	cp $(ROOT)/build/web/miser.wasm $(WWW)/js/
 	cp $(addprefix $(ROOT)/,$(MODULES)) build/miser.mir build/repl.tape build/ed.tape $(WWW)/miser/
-	# The runtime asset host is flat. Publish Lisp sources for on-demand ED visits.
-	cd $(ROOT) && for f in src/*.lisp src/*/*.lisp examples/wasm/repl/src/*.lisp; do \
-		cp "$$f" "$(abspath $(WWW))/miser/$$(echo "$$f" | tr / -)"; done
+	# Keep recorded source paths relative to MISER:.
+	cd $(ROOT) && tar cf - src/*.lisp src/*/*.lisp examples/wasm/repl/src/*.lisp | \
+		tar xf - -C "$(abspath $(WWW))/miser"
 	node $(ROOT)/tools/web-assets.cjs $(ROOT)/build/web/miser.js \
 		$(WWW)/miser/* > $(WWW)/js/miser.js
 	cd build/deps && tar czf ../www/ed-sources.tar.gz */

@@ -1,0 +1,47 @@
+--- a/code/analyzer.lisp
++++ b/code/analyzer.lisp
+@@ -42,3 +42,4 @@
+    (%cache                :initarg  :cache
+                           :reader   cache)
++   (paused :initform nil :accessor paused)
+    ;; Specifies the reader state that should be used for reading the
+--- a/code/read.lisp
++++ b/code/read.lisp
+@@ -179,3 +179,5 @@
+     (values kind wad)))
+-
++
++(defvar *last-line* most-positive-fixnum)
++
+ (defun read-forms (analyzer)
+@@ -230,3 +232,10 @@
+             ;; suffix.
+-            :when (or (eq kind :eof)
++            ;; Pause only at a complete top-level boundary, after all
++            ;; outstanding incremental work has been reconciled.
++            :when (or (eq kind :eof)
++                      (and (not (eq kind :whitespace))
++                           (> (line-number analyzer) *last-line*)
++                           (null (suffix cache))
++                           (null (residue cache))
++                           (setf (paused analyzer) t))
+                       (let ((suffix (suffix cache)))
+@@ -238,2 +247,3 @@
+                     (setf (residue cache) '()))
++                  (when (eq kind :eof) (setf (paused analyzer) nil))
+                   (return)
+--- a/code/update-cache.lisp
++++ b/code/update-cache.lisp
+@@ -10,3 +10,12 @@
+     (when (or (null cache-time) (> buffer-time cache-time))
+       (scavenge cache)
++      (read-forms analyzer))
++    ;; Restore cached forms first. READ-FORMS resumes at the end of the
++    ;; prefix with the reader state inherited from the last cached form.
++    (when (paused analyzer)
++      (loop while (and (suffix cache) (<= (start-line (first (suffix cache))) *last-line*))
++            do (suffix-to-prefix cache)))
++    (when (and (paused analyzer) (null (suffix cache))
++               (or (null (prefix cache))
++                   (<= (end-line (first (prefix cache))) *last-line*)))
+       (read-forms analyzer))))

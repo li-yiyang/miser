@@ -177,17 +177,45 @@ Run the [ANSI conformance suite](docs/ansi.md) with `make ansi-test` or
 
 ### WebAssembly
 
-To run the bare VM under Node.js with WebAssembly memory64 (tested with
-Emscripten 4.0.20 and Node.js 26), build the world natively first. Miser
-requires 64-bit pointers, so Emscripten's default wasm32 target won't work.
+Build a deployable browser tree with Emscripten and Node.js:
 
 ```sh
-make release-world
-emcc -O2 -std=c11 -DMISER_NO_FFI -sMEMORY64=1 -sALLOW_MEMORY_GROWTH \
-    -sSTACK_SIZE=2MB -sNODERAWFS src/vm/*.c -o build/miser.js
-node build/miser.js --control-stack-size 16 build/miser.mir -e '(print (+ 20 22))'
+make www
+python3 -m http.server --directory build/www 8000
 ```
 
-This single-threaded build uses Node's filesystem directly. The smaller
-Lisp stack matters because WebAssembly allocates the entire reservation
-up front and cannot return individual pages to the host.
+Open `http://localhost:8000/` to see `Hello World` in the browser console.
+`make www` copies `tools/index.html` and regenerates three directories
+under `build/www/`:
+
+- `js/` — `miser.js` and `miser.wasm` (wasm32/memory32).
+- `lisp/` — application scripts from `lisp/*.lisp`, empty by default. To
+  select files explicitly, use `make www WWW_LISP="app/main.lisp"`.
+- `miser/` — `miser.mir`, `miser-gray.tape`, `jffi.tape` and `jffi-dom.tape`.
+
+To run `main.lisp` instead, use these scripts in `tools/index.html`:
+
+```html
+<script src="js/miser.js" defer></script>
+<script type="text/common-lisp" src="lisp/main.lisp"></script>
+```
+
+The loader prepares the stripped world, then loads JFFI and Gray at startup.
+`(require "jffi-dom")` fetches the DOM tape on demand. There is no `.data`
+package or socket tape. `make wasm` only builds the runtime intermediates in
+`build/web/`; use `make www` to include the resource manifest. See
+[`docs/jffi.md`](docs/jffi.md) for OPFS caching, persistent files, and the
+JavaScript FFI.
+
+For command-line testing under Node.js, build the separate Node target
+(using Node's filesystem directly) and run it natively:
+
+```sh
+make wasm-node
+node build/miser-node.js --control-stack-size 16 build/miser.mir \
+    -e '(print (+ 20 22))'
+```
+
+Both builds are single-threaded. The smaller Lisp stack matters because
+WebAssembly allocates the entire reservation up front and cannot return
+individual pages to the host.

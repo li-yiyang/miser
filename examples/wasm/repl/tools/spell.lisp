@@ -1,0 +1,16 @@
+(in-package :spell)
+
+;; The host packed the dictionary by length. Binary search without consing.
+(defmethod lookup (word (dictionary vector))
+  (when (some (lambda (c) (> (char-code c) 127)) word)
+    (return-from lookup (not (null (member word (aref dictionary 0) :test #'string=)))))
+  (let ((n (length word)))
+    (when (< 0 n (length dictionary))
+      (loop with words = (aref dictionary n)
+            with low = 0 with high = (truncate (length words) n)
+            for mid = (ash (+ low high) -1)
+            for start = (* mid n) for end = (+ start n)
+            while (< low high)
+            do (cond ((string= word words :start2 start :end2 end) (return t))
+                     ((string< word words :start2 start :end2 end) (setf high mid))
+                     (t (setf low (1+ mid))))))))

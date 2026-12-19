@@ -297,11 +297,10 @@ by the browser terminal."))
 
 ;;;; Escape sequence handling
 
-(defun parse-csi-parameters ()
+(defun parse-csi-parameters (&optional (start 0))
   (let ((text (coerce *escape-buffer* 'string))
-        (parameters '())
-        (start 0))
-    (loop for index from 0 to (length text)
+        (parameters '()))
+    (loop for index from start to (length text)
           when (or (= index (length text))
                    (char= (char text index) #\;))
             do (let ((piece (subseq text start index)))
@@ -313,7 +312,7 @@ by the browser terminal."))
     (nreverse parameters)))
 
 (defun handle-csi (parameters final)
-  (when *editor* (return-from handle-csi (funcall *editor* :csi final (first parameters))))
+  (when *editor* (return-from handle-csi (funcall *editor* :csi final parameters)))
   (let ((first-parameter (first parameters)))
     (cond ((char= final #\A) (move-history -1) (draw-line))
           ((char= final #\B) (move-history 1) (draw-line))
@@ -402,13 +401,17 @@ by the browser terminal."))
               (when *editor* (funcall *editor* :meta character)))))
       (2
        (if (char<= #\@ character #\~)
-           (let ((parameters (parse-csi-parameters))
-                 (final (char-upcase character)))
+           (progn
              (setq *escape-state* 0)
-             (handle-csi parameters final))
+             ;; SGR mouse: CSI < button ; column ; row M (lowercase m releases).
+             (if (and (plusp (length *escape-buffer*)) (char= (char *escape-buffer* 0) #\<))
+                 (when (and *editor* (char= character #\M))
+                   (funcall *editor* :mouse nil (parse-csi-parameters 1)))
+                 (handle-csi (parse-csi-parameters) (char-upcase character))))
            (progn
              (when (or (char<= #\0 character #\9)
-                       (char= character #\;))
+                       (char= character #\;)
+                       (and (zerop (length *escape-buffer*)) (char= character #\<)))
                (vector-push-extend character *escape-buffer*))
              (setq *escape-state* 2))))
       (3

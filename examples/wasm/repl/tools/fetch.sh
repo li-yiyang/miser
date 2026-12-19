@@ -24,6 +24,25 @@ ql utilities.print-items 2022-11-06 4af137e2cd34a48e203502c3b7c95552e54788a6bc7f
 fetch text.editing https://codeload.github.com/scymtym/text.editing/tar.gz/f514eec02e1ee52b4d77eed06aa13896853252ec 06cb29734778c6ff1182365fa85f22c6b1faa8a04c3dd5bb98cd9706a9436e66
 fetch second-climacs https://codeload.github.com/robert-strandh/Second-Climacs/tar.gz/6cf7c3d53c8d6fcaea3241f14081ff8656fdca99 7b3b97033e029146543e86772ffe6fb66ce9c8b87e5974804ed3f6fbbe26fb92
 
+ql concrete-syntax-tree 2025-06-22 8777c13396c3ea24154909b6424beb3043e6a9483f39e4d32b6e161393e5d969
+ql eclector 2025-06-22 a709ab7b0360631d752f30e9485668ee53075f771144c705b681bcbd1dab8355
+ql flexichain 2020-12-20 4fff2a2235da5361a3c272edab1f7207922d32bc706b8da78eaca1489e0c3b1e
+ql spell 2019-03-07 1cda897ca4fae1b8a3ecb8da086b87d2e71e53ab2cceb0fb9444ebeb3a7b4576
+fetch trivial-gray-streams https://codeload.github.com/trivial-gray-streams/trivial-gray-streams/tar.gz/257d73ec36958beb7d49eba5567d5409827197b7 b0c05448010e9411b913b8cfca44072ffd6a8b0f05427239e8f0bf4459c7a4b7
+fetch trivial-garbage https://codeload.github.com/trivial-garbage/trivial-garbage/tar.gz/f0663f7b0c900ed78ac19f6db306e7c6cac999fd 1aacfca8bb82a6e50f8de03b1fb8c98f4caad1f89af000d4ce8618f90c8253b6
+fetch incrementalist https://codeload.github.com/s-expressionists/incrementalist/tar.gz/60d23db9a518ca5a67c2ddfb1d5363ad2b3a96c5 7c8d7cd8b709d95c5fad359f7c231140d5f3f0a7906cb3845f88ee327ce9a6d0
+
+for lib in trivial-gray-streams trivial-garbage; do
+    patch -d "$lib"-*/ -p1 < "../../../../../tests/bench/deps/$lib/miser.patch"
+done
+# Eclector only uses CLASS-SLOTS and SLOT-DEFINITION-NAME, both native.
+perl -pi -e 's/"closer-mop"//; s/closer-mop:/miser-mop:/g' \
+    eclector-*/eclector.asd eclector-*/code/reader/labeled-objects.lisp
+
+# Supply the packed dictionary from tools/sources.lisp, not ASDF at read time.
+perl -ni -e 'print unless 3 .. 4' spell-*/english.lisp
+
 # :CLASS is not accepted by every CLONE-CURSOR method. PERFORM takes
 # positional arguments; its search methods only pass through :WRAP-AROUND.
 patch -d text.editing-*/ -p1 < ../../tools/text.editing.patch
+patch -d Incrementalist-*/ -p1 < ../../tools/incrementalist.patch

@@ -2,6 +2,7 @@
 // MEMFS mount: ordinary Lisp streams keep their synchronous POSIX semantics.
 const miserFiles = (() => {
     let cache, home, base;
+    const pendingAssets = new Set(); // manifest entries indexed before first read
     const pending = new WeakMap(); // MEMFS node -> as yet unread OPFS file
 
     async function write(directory, name, bytes) {
@@ -45,11 +46,15 @@ const miserFiles = (() => {
 
     async function materialize(name) {
         const bytes = await asset(name);
-        FS.chmod('/miser', 0o755);
+        const path = '/miser/' + name;
+        const nested = pendingAssets.has(name);
+        const target = nested ? path : '/miser';
+        FS.chmod(target, nested ? 0o644 : 0o755);
         try {
-            FS.writeFile('/miser/' + name, new Uint8Array(bytes), {mode: 0o444});
+            FS.writeFile(path, new Uint8Array(bytes), {mode: 0o444});
+            pendingAssets.delete(name);
         } finally {
-            FS.chmod('/miser', 0o555);
+            FS.chmod(target, nested ? 0o444 : 0o555);
         }
     }
 
@@ -70,6 +75,22 @@ const miserFiles = (() => {
         const wasm = new URL(locateFile('miser.wasm'), location.href);
         base = new URL('../miser/', wasm);
         FS.mkdir('/miser');
+        // Publish source trees for DIRECTORY without downloading their contents.
+        const dirs = new Set();
+        for (const name of Object.keys(miserAssets)) {
+            if (!name.includes('/')) continue;
+            const parts = name.split('/');
+            const file = parts.pop();
+            let dir = '/miser';
+            for (const part of parts) {
+                dir += '/' + part;
+                if (!dirs.has(dir)) FS.mkdir(dir);
+                dirs.add(dir);
+            }
+            FS.create(dir + '/' + file, 0o444);
+            pendingAssets.add(name);
+        }
+        for (const dir of dirs) FS.chmod(dir, 0o555);
         if (navigator.storage?.getDirectory) {
             try {
                 const root = await navigator.storage.getDirectory();
@@ -132,7 +153,7 @@ const miserFiles = (() => {
         }
         if (op === 'read' && path.startsWith('/miser/')) {
             const name = path.slice('/miser/'.length);
-            if (Object.hasOwn(miserAssets, name) && !FS.analyzePath(path).exists)
+            if (Object.hasOwn(miserAssets, name) && (pendingAssets.has(name) || !FS.analyzePath(path).exists))
                 return () => materialize(name);
         }
         if (!home || !path.startsWith('/opfs/')) return;
