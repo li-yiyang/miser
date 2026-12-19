@@ -116,11 +116,23 @@ int main(int argc, char **argv)
             stack_bytes = megabytes(argv[++i]) * 1024 * 1024;
         }
         if (i == argc) {
+#ifdef __EMSCRIPTEN__
+            /* The browser build preloads its world at /miser/miser.mir. */
+            static const char default_world[] = "/miser/miser.mir";
+
+            path = malloc(sizeof default_world);
+            if (path) {
+                memcpy(path, default_world, sizeof default_world);
+            }
+            file = path ? os_open(path, MISER_OPEN_INPUT) : -1;
+#else
             fputs(USAGE, stderr);
             return 1;
+#endif
+        } else {
+            path = image_world_name(argv[i++]);
+            file = path ? os_open(path, MISER_OPEN_INPUT) : -1;
         }
-        path = image_world_name(argv[i++]);
-        file = path ? os_open(path, MISER_OPEN_INPUT) : -1;
         if (output && file >= 0) {
             char why[256];
 

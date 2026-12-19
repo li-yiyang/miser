@@ -1950,6 +1950,19 @@ static long program_in_path(const char *argv0, char **path)
 #endif
 long os_executable_path(char **path)
 {
+#if defined(__EMSCRIPTEN__)
+    /* In the browser build the world and modules live in Emscripten's
+     * filesystem under /miser. Report a virtual executable there so that
+     * REQUIRE finds /miser/modules through the usual startup hook. */
+    {
+        struct stat st;
+
+        if (stat("/miser", &st) == 0 && S_ISDIR(st.st_mode)) {
+            *path = strdup("/miser/miser");
+            return *path ? 0 : -ENOMEM;
+        }
+    }
+#endif
 #if defined(__linux__)
     size_t size;
 

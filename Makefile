@@ -175,20 +175,41 @@ build/miser: build/miser-vm build/miser.mir tools/build-executable.lisp
 	./build/miser-vm build/miser.mir tools/build-executable.lisp build/miser build/miser.mir build/miser-vm
 
 # WebAssembly build, using the default wasm32/memory32 target. MISER_WASM32
-# enables the wasm32 compatibility patches. Add -sMEMORY64=1 to WASM_FLAGS
-# to build for wasm64 instead. wasm-node runs under Node.js with its filesystem;
-# the default flags optimize for size, minify the JS runtime with Closure, and
-# strip debug/symbol information from the wasm output.
-WASM_FLAGS ?= -Oz -flto -std=c11 -DMISER_WASM32 -DMISER_NO_FFI \
-	-sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB -sENVIRONMENT=node \
-	-sINCOMING_MODULE_JS_API=[] --closure 1 -Wl,--strip-all
+# enables the wasm32 compatibility patches. The default `wasm` target builds
+# for browsers and produces build/miser.wasm together with its Emscripten
+# companions build/miser.js and build/miser.data. `wasm-node` is the separate
+# Node.js build, using Node's filesystem. The default is performance-oriented
+# (-O3), strips debug/symbol information, and stores the stripped web world
+# and the on-demand module tapes in Emscripten's filesystem. The browser build
+# omits the concurrency, thread, term, ffi, and prof module tapes; gray and
+# socket tapes are loaded from the filesystem on demand by REQUIRE.
+WASM_COMMON_FLAGS ?= -O3 -flto -std=c11 -DMISER_WASM32 -DMISER_NO_FFI \
+	-sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB -sASSERTIONS=0 -Wl,--strip-all
+WASM_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=web,worker \
+	-sEXPORTED_RUNTIME_METHODS=FS
+WASM_NODE_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=node \
+	-sNODERAWFS -sINCOMING_MODULE_JS_API=[] --closure 1
 
-wasm: wasm-node
+WEB_WORLD := build/miser-web.mir
+WEB_MODULES := $(filter-out build/modules/miser-concurrency.tape \
+	build/modules/miser-thread.tape build/modules/miser-term.tape \
+	build/modules/miser-ffi.tape build/modules/miser-prof.tape,$(MODULES))
+WASM_PRELOADS := --preload-file $(WEB_WORLD)@/miser/miser.mir \
+	$(foreach module,$(WEB_MODULES),--preload-file $(module)@/miser/modules/$(notdir $(module)))
 
-wasm-node: build/miser.js
+wasm: build/miser.wasm
 
-build/miser.js: $(VM_SRC) $(VM_HDR) build/miser.mir | build
-	$(EMCC) $(WASM_FLAGS) -sNODERAWFS $(VM_SRC) -o $@
+build/miser-web.mir: build/miser-vm build/miser.mir
+	./build/miser-vm --control-stack-size 16 build/miser.mir -e \
+	'(miser-exe:save-the-world "$(WEB_WORLD)" :exit t :keep-source-locations nil :keep-exe nil)'
+
+build/miser.wasm: $(VM_SRC) $(VM_HDR) $(WEB_WORLD) $(WEB_MODULES) | build
+	$(EMCC) $(WASM_FLAGS) $(WASM_PRELOADS) $(VM_SRC) -o build/miser.js
+
+wasm-node: build/miser-node.wasm
+
+build/miser-node.wasm: $(VM_SRC) $(VM_HDR) build/miser.mir | build
+	$(EMCC) $(WASM_NODE_FLAGS) $(VM_SRC) -o build/miser-node.js
 
 build/modules/%.asd: modules/%.asd
 	mkdir -p $(@D)
