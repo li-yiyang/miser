@@ -73,7 +73,7 @@ static int signed_result(struct thread *th, const uint64_t *d, size_t n, value *
             return PRIM_OK;
         }
     }
-    if (n > MAX_DIGITS || n > SIZE_MAX / WORD_BYTES - 1) {
+    if ((uint64_t)n > (uint64_t)MAX_DIGITS || n > SIZE_MAX / WORD_BYTES - 1) {
         return prim_heap_error(th, SIZE_MAX);
     }
     p = alloc_raw(th, n + 1, make_header(MISER_WIDETAG_BIGNUM, 0, n));
@@ -284,7 +284,7 @@ static int magnitude_result(struct thread *th, const uint32_t *d, size_t n,
     }
     extra = negative ? (size_t)(top > SIGN_BIT || (top == SIGN_BIT && lower))
                      : (size_t)((top & SIGN_BIT) != 0);
-    if (words + extra > MAX_DIGITS) {
+    if ((uint64_t)(words + extra) > (uint64_t)MAX_DIGITS) {
         return prim_heap_error(th, SIZE_MAX);
     }
     p = alloc_raw(th, words + extra + 1,
@@ -399,7 +399,7 @@ static int multiply(struct thread *th, const struct integer *a, const struct int
         *result = make_fixnum(0);
         return PRIM_OK;
     }
-    if (a->n + b->n + 1 > MAX_DIGITS) {
+    if ((uint64_t)a->n + b->n + 1 > (uint64_t)MAX_DIGITS) {
         return prim_heap_error(th, SIZE_MAX);
     }
     work = space <= 64 ? local : malloc(space * sizeof *work);

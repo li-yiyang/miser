@@ -136,6 +136,20 @@ static int complex_part(struct thread *th, value *args, value *result)
     return PRIM_OK;
 }
 
+#ifdef MISER_WASM32
+/* wasm32 libm has no single-precision entry points in some cases and its
+ * float results can differ by one ulp from the double routines. Compute in
+ * double and narrow after the switch. */
+#define UNARY(name, function)                                             \
+    case MISER_PRIM_FLOAT_##name:                                         \
+        d = function(x);                                                   \
+        break
+
+#define BINARY(name, function)                                            \
+    case MISER_PRIM_FLOAT_##name:                                         \
+        d = function(x, y);                                                \
+        break
+#else
 #define UNARY(name, function)                                             \
     case MISER_PRIM_FLOAT_##name:                                         \
         d = single ? (double)function##f((float)x) : function(x);          \
@@ -145,6 +159,7 @@ static int complex_part(struct thread *th, value *args, value *result)
     case MISER_PRIM_FLOAT_##name:                                         \
         d = single ? (double)function##f((float)x, (float)y) : function(x, y); \
         break
+#endif
 
 int float_prim(struct thread *th, unsigned prim, value *args, value *result)
 {
@@ -245,6 +260,14 @@ int float_prim(struct thread *th, unsigned prim, value *args, value *result)
     default:
         return prim_type_error(th, make_fixnum(prim), MISER_CLASS_FIXNUM);
     }
+#ifdef MISER_WASM32
+    if (single) {
+        /* Narrow before checking traps so that single-float overflow is
+         * seen as infinity and reported like the single-precision libm
+         * functions did. */
+        d = (double)(float)d;
+    }
+#endif
     pole = (prim == MISER_PRIM_FLOAT_LOG && x == 0) ||
            (prim == MISER_PRIM_FLOAT_ATANH && (x == 1 || x == -1)) ||
            (prim == MISER_PRIM_FLOAT_POW && x == 0 && y < 0 && isfinite(y));

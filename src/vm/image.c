@@ -733,7 +733,13 @@ int image_load(long fd, const char *path, uint64_t start)
         }
     }
     base = im->preferred_base;
+#ifdef MISER_WASM32
+    im->base = map_objects(fd, e.objects, im->span,
+                           base <= (uint64_t)UINTPTR_MAX ? (void *)(uintptr_t)base : 0,
+                           &im->copied);
+#else
     im->base = map_objects(fd, e.objects, im->span, (void *)(uintptr_t)base, &im->copied);
+#endif
     if (!im->base) {
         return fail(path, "cannot map the image");
     }
@@ -1347,7 +1353,7 @@ static int rewrite_debug_info(const unsigned char *src, size_t src_len, value *o
             return 0;
         }
     }
-    if (offset > (uint64_t)MISER_MOST_POSITIVE_FIXNUM) {
+    if ((uint64_t)offset > (uint64_t)MISER_MOST_POSITIVE_FIXNUM) {
         failure(os_invalid());
         return 0;
     }

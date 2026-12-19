@@ -238,7 +238,7 @@ int prim_type_error(struct thread *th, value datum, unsigned class)
 
 int prim_heap_error(struct thread *th, size_t bytes)
 {
-    th->trap_args[0] = make_fixnum((int64_t)(bytes > MISER_MOST_POSITIVE_FIXNUM
+    th->trap_args[0] = make_fixnum((int64_t)((uint64_t)bytes > (uint64_t)MISER_MOST_POSITIVE_FIXNUM
                                               ? MISER_MOST_POSITIVE_FIXNUM : bytes));
     return MISER_TRAP_HEAP_EXHAUSTED;
 }

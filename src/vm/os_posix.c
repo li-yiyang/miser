@@ -818,6 +818,21 @@ long os_install_file(const char *from, const char *to)
     if (!S_ISREG(before.st_mode)) {
         return -EINVAL;
     }
+#ifdef MISER_WASM32
+    /* Emscripten's filesystem has no hard links, and its builds are
+     * single-threaded, so check and rename. */
+    {
+        struct stat st;
+
+        if (lstat(to, &st) == 0) {
+            return -EEXIST;
+        }
+        if (errno != ENOENT) {
+            return fail();
+        }
+        return rename(from, to) == 0 ? 0 : fail();
+    }
+#endif
 #if defined(__linux__) && defined(SYS_renameat2)
     /* RENAME_NOREPLACE (1) atomically renames FROM to TO iff TO does not exist. */
     if (syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 1u) == 0) {
@@ -1572,6 +1587,18 @@ long os_reverse_lookup(const struct os_address *a, char **name)
 
 long os_poll(const long *fds, size_t n, int64_t microseconds, unsigned char *ready)
 {
+#ifdef MISER_WASM32
+    /* NODERAWFS streams do not implement poll, while a regular file can
+     * always be read without waiting. */
+    if (n == 1) {
+        struct stat st;
+
+        if (fstat((int)fds[0], &st) == 0 && S_ISREG(st.st_mode)) {
+            ready[0] = 1;
+            return 1;
+        }
+    }
+#endif
     struct pollfd *p = malloc(n * sizeof *p + 1);
     int timeout = microseconds < 0 ? -1
                   : microseconds / 1000 >= INT_MAX ? INT_MAX : (int)((microseconds + 999) / 1000);
@@ -2261,6 +2288,9 @@ static void drain_winch_pipe(int fd)
 
 long os_term_enable_raw(void)
 {
+#ifdef MISER_WASM32
+    return -ENOTTY;
+#else
     struct termios raw;
     struct sigaction action;
 
@@ -2327,6 +2357,7 @@ long os_term_enable_raw(void)
     term_raw_active = 1;
     pthread_mutex_unlock(&term_lock);
     return 0;
+#endif
 }
 
 long os_term_disable_raw(void)
@@ -2351,6 +2382,11 @@ long os_term_disable_raw(void)
 
 long os_term_size(int *rows, int *cols)
 {
+#ifdef MISER_WASM32
+    (void)rows;
+    (void)cols;
+    return -ENOTTY;
+#else
     struct winsize ws;
 
     memset(&ws, 0, sizeof ws);
@@ -2363,6 +2399,7 @@ long os_term_size(int *rows, int *cols)
     *rows = (int)ws.ws_row;
     *cols = (int)ws.ws_col;
     return 0;
+#endif
 }
 
 long os_term_read(void *buf, size_t bytes, int64_t microseconds, int *event)

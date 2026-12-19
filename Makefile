@@ -8,6 +8,7 @@
 #   make FFI=0                            # without libffi (fixed signature table)
 
 CC      ?= cc
+EMCC    ?= emcc
 CFLAGS  ?= -O2
 STRICT  := -std=c11 -Wall -Wextra -pedantic-errors -Werror
 SBCL    ?= sbcl
@@ -126,7 +127,7 @@ headers:
 check-headers: headers
 	git diff --exit-code -- src/vm/layout.h src/vm/opcodes.h src/vm/abi.h
 
-.PHONY: world subset release-world release bench-lisp test-xc test-lisp test-stripping test-subsets test-libraries test-host test-loop test-format test-pprint ansi-test self-host
+.PHONY: world subset release-world release bench-lisp wasm wasm-node test-xc test-lisp test-stripping test-subsets test-libraries test-host test-loop test-format test-pprint ansi-test self-host
 
 # Build the cold world, build/cold.mir, with the cross-compiler.
 # The cross-compiled tapes go to build/xc/.
@@ -172,6 +173,22 @@ release: build/miser $(MODULES) $(MODULES:.tape=.asd)
 
 build/miser: build/miser-vm build/miser.mir tools/build-executable.lisp
 	./build/miser-vm build/miser.mir tools/build-executable.lisp build/miser build/miser.mir build/miser-vm
+
+# WebAssembly build, using the default wasm32/memory32 target. MISER_WASM32
+# enables the wasm32 compatibility patches. Add -sMEMORY64=1 to WASM_FLAGS
+# to build for wasm64 instead. wasm-node runs under Node.js with its filesystem;
+# the default flags optimize for size, minify the JS runtime with Closure, and
+# strip debug/symbol information from the wasm output.
+WASM_FLAGS ?= -Oz -flto -std=c11 -DMISER_WASM32 -DMISER_NO_FFI \
+	-sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB -sENVIRONMENT=node \
+	-sINCOMING_MODULE_JS_API=[] --closure 1 -Wl,--strip-all
+
+wasm: wasm-node
+
+wasm-node: build/miser.js
+
+build/miser.js: $(VM_SRC) $(VM_HDR) build/miser.mir | build
+	$(EMCC) $(WASM_FLAGS) -sNODERAWFS $(VM_SRC) -o $@
 
 build/modules/%.asd: modules/%.asd
 	mkdir -p $(@D)

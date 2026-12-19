@@ -24,7 +24,7 @@
 #include <ffi.h>
 #endif
 
-_Static_assert(sizeof(void (*)(void)) == sizeof(uint64_t), "function pointers are 64 bits");
+_Static_assert(sizeof(void (*)(void)) <= sizeof(uint64_t), "function pointers fit in 64 bits");
 
 #define STACK_ARGUMENTS 32
 
@@ -83,11 +83,11 @@ static unsigned vector_widetag(unsigned type)
 /* The value of the type at b, in *result. */
 static int load(struct thread *th, unsigned type, const void *b, value *result)
 {
-    uint64_t address;
+    uintptr_t address;
 
     if (type == MISER_FOREIGN_TYPE_POINTER) {
         memcpy(&address, b, sizeof address);
-        return foreign_pointer(th, address, result);
+        return foreign_pointer(th, (uint64_t)address, result);
     }
     return element_load(th, vector_widetag(type), b, 0, result);
 }
@@ -95,13 +95,13 @@ static int load(struct thread *th, unsigned type, const void *b, value *result)
 /* Store x as the type at b; return 0 if it is not a value of the type. */
 static int store_value(unsigned type, void *b, value x)
 {
-    uint64_t address;
-
     if (type == MISER_FOREIGN_TYPE_POINTER) {
+        uintptr_t address;
+
         if (!is_type(x, MISER_WIDETAG_FOREIGN_POINTER)) {
             return 0;
         }
-        address = obj(x)[MISER_FOREIGN_POINTER_ADDRESS];
+        address = (uintptr_t)obj(x)[MISER_FOREIGN_POINTER_ADDRESS];
         memcpy(b, &address, sizeof address);
         return 1;
     }
