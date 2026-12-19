@@ -7,3 +7,4 @@
 *.ilk
 miser-test.mir
 miser-test-dir/
+examples/wasm/*/build/

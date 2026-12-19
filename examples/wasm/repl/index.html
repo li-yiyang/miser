@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Miser REPL</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+<style>
+html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #000;
+}
+#terminal {
+    width: 100%;
+    height: 100%;
+}
+.xterm .xterm-viewport {
+    background-color: #000 !important;
+}
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+<script>
+var Module = (() => {
+    const term = new Terminal({
+        convertEol: true,
+        cursorBlink: true,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace',
+        fontSize: 14,
+        theme: {
+            background: '#000000',
+            foreground: '#f2f2f2',
+            cursor: '#f2f2f2'
+        }
+    });
+    const fitAddon = new FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(document.getElementById('terminal'));
+    term.write('\x1b[?25lloading...');
+
+    function fit() {
+        try { fitAddon.fit(); } catch (error) { /* terminal is not laid out yet */ }
+    }
+    fit();
+    window.addEventListener('resize', fit);
+    if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(fit).observe(document.getElementById('terminal'));
+    }
+    term.focus();
+
+    // Arrow functions deliberately ignore `this`, so Lisp can call the
+    // extracted method functions through JFFI without a receiver.
+    window.miserTerminal = {
+        write: text => term.write(String(text)),
+        onData: callback => term.onData(callback),
+        onResize: callback => term.onResize(() => callback()),
+        focus: () => term.focus()
+    };
+
+    return {
+        // Keep the terminal responsive during long REPL evaluations.
+        miserTimeSlice: 12,
+        print(text) { term.write(String(text).replace(/\n/g, '\r\n') + '\r\n'); },
+        printErr(text) { term.write('\x1b[31m' + String(text).replace(/\n/g, '\r\n') + '\x1b[0m\r\n'); },
+        onRuntimeInitialized() { fit(); }
+    };
+})();
+</script>
+<script type="text/common-lisp">(load "MISER:REPL.TAPE")</script>
+<script src="js/miser.js" defer></script>
+</body>
+</html>
