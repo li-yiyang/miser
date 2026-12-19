@@ -70,6 +70,18 @@ async function test(browser) {
         (with-open-file (s "OPFS:DATA;TEST.TXT" :direction :output) (write-line "hello" s))
         (with-open-file (s "OPFS:DATA;TEST.TXT" :direction :output :if-exists :supersede)
           (write-line "updated" s))`, boot);
+    // Time slicing is opt-in. A long callback should give the browser a
+    // turn without letting a second callback enter the suspended VM.
+    await run(`
+        (setf #j:countUp (j:lambda (limit)
+                           (let ((n 0)) (dotimes (i limit n) (incf n)))))`, []);
+    assert.deepEqual(await page.evaluate(async () => {
+        Module.miserTimeSlice = 1;
+        const count = countUp(2000000);
+        const queued = countUp(10);
+        const suspended = count instanceof Promise && queued instanceof Promise;
+        return [suspended, await count, await queued, countUp(5)];
+    }), [true, 2000000, 10, 5]);
     // A failed nested REQUIRE must leave the parent retryable in the same VM.
     await run(`
         (with-open-file (s "OPFS:PARENT.LISP" :direction :output)

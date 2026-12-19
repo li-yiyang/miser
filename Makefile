@@ -181,7 +181,7 @@ WASM_COMMON_FLAGS ?= -O3 -flto -std=c11 -DMISER_WASM32 -DMISER_NO_FFI \
 	-sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB -sASSERTIONS=0 -Wl,--strip-all
 WASM_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=web,worker -DMISER_WEB \
 	-sEXPORTED_RUNTIME_METHODS=FS -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \
-	-sASYNCIFY_IMPORTS=miser_web_file
+	-sASYNCIFY_IMPORTS=miser_web_file,miser_web_yield
 WASM_NODE_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=node \
 	-sNODERAWFS -sINCOMING_MODULE_JS_API=[] --closure 1
 
@@ -196,7 +196,7 @@ build/modules/wasm/jffi-dom.tape: build/modules/wasm/jffi.tape src/jffi/dom.lisp
 
 WEB_WORLD := build/miser-web.mir
 WEB_MODULES := build/modules/miser-gray.tape $(JFFI_MODULES)
-WEB_JS := src/wasm/filesystem.js src/wasm/startup.js
+WEB_JS := src/wasm/suspend.js src/wasm/filesystem.js src/wasm/startup.js
 override WWW := build/www
 WWW_LISP ?= $(wildcard lisp/*.lisp)
 

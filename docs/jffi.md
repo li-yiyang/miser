@@ -71,6 +71,11 @@ with `(require "jffi-dom")` or access OPFS. If it suspends, the JavaScript
 caller gets a Promise for the result. Events arriving while Lisp is suspended
 are deferred and also return Promises. Otherwise callbacks return synchronously.
 
+For long-running browser callbacks, set `Module.miserTimeSlice` to a positive
+number of milliseconds before loading the runtime. This opts in to periodically
+yielding to the browser at interpreter safepoints. A callback that yields
+returns a Promise, even without file I/O. The default is off.
+
 A callback invoked synchronously **from Lisp through JavaScript** (for example,
 by `Array.map` inside `j:call`) cannot suspend. Load any modules or files it
 needs before making the call.
