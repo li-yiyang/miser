@@ -117,7 +117,7 @@ int main(int argc, char **argv)
         }
         if (i == argc) {
 #ifdef __EMSCRIPTEN__
-            /* The browser build preloads its world at /miser/miser.mir. */
+            /* The browser loader prepares the world before main. */
             static const char default_world[] = "/miser/miser.mir";
 
             path = malloc(sizeof default_world);

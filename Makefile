@@ -128,7 +128,7 @@ headers:
 check-headers: headers
 	git diff --exit-code -- src/vm/layout.h src/vm/opcodes.h src/vm/abi.h
 
-.PHONY: world subset release-world release bench-lisp wasm wasm-node test-jffi test-xc test-lisp test-stripping test-subsets test-libraries test-host test-loop test-format test-pprint ansi-test self-host
+.PHONY: world subset release-world release bench-lisp wasm www test-www wasm-node test-jffi test-xc test-lisp test-stripping test-subsets test-libraries test-host test-loop test-format test-pprint ansi-test self-host
 
 # Build the cold world, build/cold.mir, with the cross-compiler.
 # The cross-compiled tapes go to build/xc/.
@@ -143,7 +143,7 @@ endif
 subset: build/miser-vm
 	$(SBCL) --script tools/build-world.lisp --implementation-subset "$(SUBSET)" $(SUBSET_FLAGS) $(SUBSET_LAYOUT)
 
-LISP_SRC := $(filter-out src/jffi/%,$(wildcard src/*.lisp src/*/*.lisp))
+LISP_SRC := $(filter-out src/jffi/% src/wasm/%,$(wildcard src/*.lisp src/*/*.lisp))
 
 # Run cold initialization once and save the initialized REPL, build/miser.mir,
 # again only if the VM or the Lisp sources changed. Then, on Linux, record
@@ -175,19 +175,13 @@ release: build/miser $(MODULES) $(MODULES:.tape=.asd)
 build/miser: build/miser-vm build/miser.mir tools/build-executable.lisp
 	./build/miser-vm build/miser.mir tools/build-executable.lisp build/miser build/miser.mir build/miser-vm
 
-# WebAssembly build, using the default wasm32/memory32 target. MISER_WASM32
-# enables the wasm32 compatibility patches. The default `wasm` target builds
-# for browsers and produces build/miser.wasm together with its Emscripten
-# companions build/miser.js and build/miser.data. `wasm-node` is the separate
-# Node.js build, using Node's filesystem. The default is performance-oriented
-# (-O3), strips debug/symbol information, and stores the stripped web world
-# and the on-demand module tapes in Emscripten's filesystem. The browser build
-# omits concurrency, thread, term, native ffi and prof. JFFI and Gray load
-# at startup; sockets and JFFI/DOM load on demand.
+# The browser VM and its data are separate. Only the web build suspends
+# synchronous VM file operations for fetch/OPFS. Node uses its native FS.
 WASM_COMMON_FLAGS ?= -O3 -flto -std=c11 -DMISER_WASM32 -DMISER_NO_FFI \
 	-sALLOW_MEMORY_GROWTH -sSTACK_SIZE=2MB -sASSERTIONS=0 -Wl,--strip-all
-WASM_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=web,worker \
-	-sEXPORTED_RUNTIME_METHODS=FS
+WASM_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=web,worker -DMISER_WEB \
+	-sEXPORTED_RUNTIME_METHODS=FS -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \
+	-sASYNCIFY_IMPORTS=miser_web_file
 WASM_NODE_FLAGS ?= $(WASM_COMMON_FLAGS) -sENVIRONMENT=node \
 	-sNODERAWFS -sINCOMING_MODULE_JS_API=[] --closure 1
 
@@ -201,20 +195,36 @@ build/modules/wasm/jffi-dom.tape: build/modules/wasm/jffi.tape src/jffi/dom.lisp
 	./build/miser-vm build/miser.mir -l $< tools/build-module.lisp $@ src/jffi/dom.lisp
 
 WEB_WORLD := build/miser-web.mir
-WEB_MODULES := $(filter-out build/modules/miser-concurrency.tape \
-	build/modules/miser-thread.tape build/modules/miser-term.tape \
-	build/modules/miser-ffi.tape build/modules/miser-prof.tape,$(MODULES))
-WASM_PRELOADS := --preload-file $(WEB_WORLD)@/miser/miser.mir \
-	$(foreach module,$(WEB_MODULES) $(JFFI_MODULES),--preload-file $(module)@/miser/$(module:build/%=%))
+WEB_MODULES := build/modules/miser-gray.tape $(JFFI_MODULES)
+WEB_JS := src/wasm/filesystem.js src/wasm/startup.js
+override WWW := build/www
+WWW_LISP ?= $(wildcard lisp/*.lisp)
 
-wasm: build/miser.wasm
+wasm: build/web/miser.js build/web/miser.wasm
 
-build/miser-web.mir: build/miser-vm build/miser.mir
-	./build/miser-vm --control-stack-size 16 build/miser.mir -e \
+# One link produces both files, including on versions of make before 4.3.
+build/web/%.js build/web/%.wasm: $(WASM_SRC) $(VM_HDR) $(WEB_JS) src/wasm/filesystem.h Makefile
+	mkdir -p $(@D)
+	$(EMCC) $(WASM_FLAGS) $(foreach js,$(WEB_JS),--pre-js $(js)) $(WASM_SRC) -o $(@D)/$*.js
+
+build/miser-web.mir: build/miser-vm build/miser.mir src/wasm/filesystem.lisp
+	./build/miser-vm --control-stack-size 16 build/miser.mir -l src/wasm/filesystem.lisp -e \
 	'(miser-exe:save-the-world "$(WEB_WORLD)" :exit t :keep-source-locations nil :keep-exe nil)'
 
-build/miser.wasm: $(WASM_SRC) $(VM_HDR) $(WEB_WORLD) $(WEB_MODULES) $(JFFI_MODULES) src/jffi/scripts.js | build
-	$(EMCC) $(WASM_FLAGS) --pre-js src/jffi/scripts.js $(WASM_PRELOADS) $(WASM_SRC) -o build/miser.js
+# Generate the manifest at publish time, without relinking the VM.
+www: wasm $(WEB_WORLD) $(WEB_MODULES) $(WWW_LISP) tools/index.html
+	rm -rf $(WWW)/js $(WWW)/miser $(WWW)/lisp
+	mkdir -p $(WWW)/js $(WWW)/miser $(WWW)/lisp
+	cp tools/index.html $(WWW)/
+	cp build/web/miser.wasm $(WWW)/js/
+	cp $(WEB_WORLD) $(WWW)/miser/miser.mir
+	cp $(WEB_MODULES) $(WWW)/miser/
+	$(if $(WWW_LISP),cp $(WWW_LISP) $(WWW)/lisp/)
+	node tools/web-assets.cjs build/web/miser.js $(WWW)/miser/miser.mir \
+		$(addprefix $(WWW)/miser/,$(notdir $(WEB_MODULES))) > $(WWW)/js/miser.js
+
+test-www: www
+	node tests/www.cjs
 
 wasm-node: build/miser-node.wasm
 

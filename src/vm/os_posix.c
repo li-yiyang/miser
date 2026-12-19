@@ -60,6 +60,13 @@
 #include "os.h"
 #include "os_socket.h"
 
+#ifdef MISER_WEB
+#include "../wasm/filesystem.h"
+#define WEB_FILE(op, path, other, fd) (miser_web_file(op, path, other, fd) ? -EIO : 0)
+#else
+#define WEB_FILE(op, path, other, fd) 0
+#endif
+
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -557,6 +564,9 @@ long os_open(const char *path, unsigned flags)
                                          : O_RDONLY;
     int fd;
 
+    if (WEB_FILE("read", path, NULL, 0)) {
+        return -EIO;
+    }
     mode |= O_CLOEXEC;
     mode |= flags & MISER_OPEN_CREATE ? O_CREAT : 0;
     mode |= flags & MISER_OPEN_TRUNCATE ? O_TRUNC : 0;
@@ -591,11 +601,12 @@ static long make_null(int fd)
 
 long os_close(long fd)
 {
-    long code;
+    long code, sync;
 
     if (fd < 0) {
         return -EBADF;
     }
+    sync = WEB_FILE("close", NULL, NULL, fd);
     pthread_once(&fd_read_locks_once, init_fd_read_locks);
     pthread_mutex_lock(&fd_read_locks[(unsigned)fd & 63u]);
     bump_fd_generation(fd);
@@ -608,7 +619,7 @@ long os_close(long fd)
         code = close((int)fd) == 0 ? 0 : fail();
     }
     pthread_mutex_unlock(&fd_read_locks[(unsigned)fd & 63u]);
-    return code;
+    return code ? code : sync;
 }
 
 long os_read(long fd, void *buf, size_t bytes)
@@ -700,6 +711,9 @@ long os_stat(const char *path, struct os_stat *st)
 {
     struct stat s;
 
+    if (WEB_FILE("read", path, NULL, 0)) {
+        return -EIO;
+    }
     if (stat(path, &s) != 0) {
         return fail();
     }
@@ -711,7 +725,7 @@ long os_stat(const char *path, struct os_stat *st)
 
 long os_delete_file(const char *path)
 {
-    return unlink(path) == 0 ? 0 : fail();
+    return unlink(path) == 0 ? WEB_FILE("delete", path, NULL, 0) : fail();
 }
 
 long os_make_executable(const char *path)
@@ -726,7 +740,7 @@ long os_make_executable(const char *path)
 
 long os_rename_file(const char *from, const char *to)
 {
-    return rename(from, to) == 0 ? 0 : fail();
+    return rename(from, to) == 0 ? WEB_FILE("rename", from, to, 0) : fail();
 }
 
 long os_replace_file(const char *from, const char *to)
@@ -798,7 +812,7 @@ long os_replace_file(const char *from, const char *to)
     if (fd >= 0) {
         close(fd);
     }
-    return 0;
+    return WEB_FILE("rename", from, to, 0);
 }
 
 static atomic_uint_least64_t install_claim_seq;
@@ -830,7 +844,7 @@ long os_install_file(const char *from, const char *to)
         if (errno != ENOENT) {
             return fail();
         }
-        return rename(from, to) == 0 ? 0 : fail();
+        return os_rename_file(from, to);
     }
 #endif
 #if defined(__linux__) && defined(SYS_renameat2)
@@ -892,12 +906,12 @@ long os_install_file(const char *from, const char *to)
 
 long os_make_directory(const char *path)
 {
-    return mkdir(path, 0777) == 0 ? 0 : fail();
+    return mkdir(path, 0777) == 0 ? WEB_FILE("mkdir", path, NULL, 0) : fail();
 }
 
 long os_delete_directory(const char *path)
 {
-    return rmdir(path) == 0 ? 0 : fail();
+    return rmdir(path) == 0 ? WEB_FILE("delete", path, NULL, 0) : fail();
 }
 
 static long delete_entry(int parent, const char *name);
@@ -967,7 +981,7 @@ long os_delete_tree(const char *path)
         return fail();
     }
     code = empty_directory(fd);
-    return code ? code : rmdir(path) == 0 ? 0 : fail();
+    return code ? code : os_delete_directory(path);
 }
 
 long os_list_directory(const char *path, char ***names, size_t *count)
@@ -1951,9 +1965,7 @@ static long program_in_path(const char *argv0, char **path)
 long os_executable_path(char **path)
 {
 #if defined(__EMSCRIPTEN__)
-    /* In the browser build the world and modules live in Emscripten's
-     * filesystem under /miser. Report a virtual executable there so that
-     * REQUIRE finds /miser/modules through the usual startup hook. */
+    /* Report a virtual executable beside the browser world's files. */
     {
         struct stat st;
 

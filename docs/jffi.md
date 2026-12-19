@@ -7,7 +7,7 @@ JavaScript FFI for the Miser Wasm build.
 + `JFFI` (nickname `J`)
   + `JFFI/CORE` — core JS interop
   + `JFFI/CONSOLE` — JS console as a `character-output-stream` via `miser-gray`
-+ `JFFI/DOM` (nicknames `DOM`, `JFFI.DOM`)
++ `JFFI/DOM` (nicknames `DOM`)
   + lazy DOM module, load with `(require "jffi-dom")`
 
 ## Usage
@@ -15,10 +15,61 @@ JavaScript FFI for the Miser Wasm build.
 ### Build
 
 ```sh
-make wasm      # browser: build/miser.js, build/miser.wasm, build/miser.data
+make www       # browser distribution under build/www/
+make wasm      # just the browser runtime, without the asset manifest
 make wasm-node # node.js: build/miser-node.js, build/miser-node.wasm
 make test-jffi # node.js smoke test
+make test-www  # browser smoke test (requires Playwright with Chromium)
 ```
+
+### Browser files
+
+Serve `build/www/` over HTTPS or localhost. Use `application/wasm` for
+`.wasm` and `text/common-lisp` for `.lisp` files. A page may mix external
+and inline scripts; they run in document order. Explicit `Module.arguments`
+or `Module.noInitialRun` disable automatic script execution.
+
+```html
+<script src="js/miser.js" defer></script>
+<script type="text/common-lisp">(require "jffi-dom")</script>
+<script type="text/common-lisp" src="lisp/main.lisp"></script>
+```
+
+The loader resolves `../miser/` relative to the Wasm URL, including under a
+site prefix. In a worker, use `Module.locateFile` to point to `js/` if the
+worker script is elsewhere. The default world is `/miser/miser.mir`.
+
+- `MISER:` names read-only runtime assets. The web world adds `/miser/`
+  to `miser-ext:*module-directories*`. `REQUIRE`, `LOAD` and `PROBE-FILE`
+  materialize a published asset on first access. JFFI and Gray are required
+  during startup; JFFI/DOM is not. Native-only modules, including sockets,
+  are not part of the browser build.
+- `OPFS:` names user files in the origin-private file system. For example,
+  `OPFS:DATA;NOTE.TXT` maps to `/opfs/data/note.txt` at runtime and
+  `miser/home/data/note.txt` in OPFS. Names are indexed at startup, file
+  contents are read on demand, and closing an output stream writes back
+  before returning. Separate tabs do not share a live view of open files.
+
+```lisp
+(ensure-directories-exist "OPFS:DATA;NOTE.TXT")
+(with-open-file (s "OPFS:DATA;NOTE.TXT" :direction :output
+                                      :if-exists :supersede)
+  (write-line "Hello" s))
+;; Also works after reloading the page on the same origin.
+(with-open-file (s "OPFS:DATA;NOTE.TXT") (read-line s))
+```
+
+`miser/cache/` in OPFS holds world and tape bytes keyed by the SHA-256
+hashes embedded in `miser.js`. A missing or corrupt entry is fetched again.
+Publish the loader and its assets together. Clearing site data removes both
+cache and user files. Without OPFS, runtime assets still load from the
+network, but the user directory is read-only.
+
+The browser build uses Asyncify to suspend synchronous Lisp file operations
+while waiting for browser I/O. Load any required modules and files before
+entering a synchronous `j:lambda` callback: a callback cannot itself suspend
+for network or OPFS I/O. Events arriving during a suspended file operation
+are deferred until the interpreter resumes.
 
 ### Values
 
@@ -153,10 +204,10 @@ index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
   (j:js-eq j:+null+ j:+undefined+)                ; => nil
   ```
 
-+ `(j:lambda-callback FUNCTION)` **Function**
++ `(j:callback FUNCTION)` **Function**
 
   ```lisp
-  (let ((cb (j:lambda-callback (lambda (event) (print event)))))
+  (let ((cb (j:callback (lambda (event) (print event)))))
     (j:call #j:document:addEventListener "click" cb)
     ;; keep CB to remove the same listener later
     (j:call #j:document:removeEventListener "click" cb)
@@ -168,7 +219,7 @@ index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
   ```lisp
   (j:lambda (event) (print event))
   ;; expands to
-  (j:lambda-callback (lambda (event) (print event)))
+  (j:callback (lambda (event) (print event)))
 
   (j:call #j:setTimeout (j:lambda () (print :tick)) 100)
   (setf #j:document:onclick (j:lambda (e) (print e)))

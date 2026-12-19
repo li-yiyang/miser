@@ -43,7 +43,7 @@
 
 (assert (j:instanceof (j:new #j:Date 2026 0 1) #j:Date))
 
-(let ((add (j:lambda-callback #'+))
+(let ((add (j:callback #'+))
       (twice (j:lambda (n) (j:call #j:Math:floor (* 2 n)))))
   (assert (= (j:call add 3 4) 7))
   (assert (= (j:call twice 4) 8))

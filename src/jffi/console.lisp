@@ -52,7 +52,12 @@
 (defvar *console* (make-instance 'console-stream)
   "The default `console-stream' that writes to console. ")
 
-;; The debugger also reads commands, so keep the original input side.
+(defun finish-console-output ()
+  (finish-output *console*))
+
 (when (miser-internal/kernel/primitives:%primitive 'jffi nil nil)
+  ;; PRINT starts a line but does not end it.
+  (pushnew 'finish-console-output miser-sys:*exit-hooks*)
+  ;; The debugger also reads commands, so keep the original input side.
   (setf *debug-io* (make-two-way-stream *debug-io* *console*)))
 (provide "jffi")

@@ -12,7 +12,7 @@
    #:instanceof
    #:in
    #:js-eq
-   #:lambda-callback
+   #:callback
    #:lambda
    #:release
    #:js-error
@@ -64,8 +64,8 @@
                             base (first sub))))
           (values base keys)))))
 
-  ;; A constant or a plain variable read has no evaluation effects. Symbol
-  ;; macros are left to the conservative receiver-before-arguments path.
+  ;; A constant or a plain variable read has no evaluation effects.
+  ;; Symbol macros are left to the conservative receiver-before-arguments path.
   (defun %simple-call-argument-p (form environment)
     (cond ((constantp form environment) t)
           ((symbolp form)
@@ -273,13 +273,13 @@ Parameters:
 (defun %callback-args (count)
   ;; The primitive returns raw wire values; decode each one so references
   ;; keep their wrappers and finalizers.
-  (mapcar #'%decode
-          (%primitive 'jffi +js-callback-args+ (vector count))))
+  (mapcar #'%decode (%primitive 'jffi +js-callback-args+ (vector count))))
 
 (defun %dispatch (id count)
   ;; A collected JS function can no longer call its Lisp closure. ID zero
   ;; is reserved for these notifications; COUNT then names the callback.
-  (when (zerop id) (return-from %dispatch (remhash count *callbacks*)))
+  (when (zerop id)
+    (return-from %dispatch (remhash count *callbacks*)))
   ;; Never unwind a Lisp error through a JS frame. JS throws it at the
   ;; callback boundary, where an enclosing J:CALL can catch it normally.
   (handler-case
@@ -289,15 +289,17 @@ Parameters:
              (apply function (%callback-args count))))
     (error (e) (%js +js-callback-error+ (princ-to-string e)))))
 
-(defun lambda-callback (function)
+(defun callback (function)
   "Return a stable JS function. Call RELEASE after removing its listeners."
   (check-type function function)
-  (let* ((id (incf *next-callback*)) (ref (%js +js-callback+ id)))
+  (let* ((id  (incf *next-callback*))
+         (ref (%js +js-callback+ id)))
     (setf (gethash id *callbacks*) function (reference-callback ref) id)
     ref))
 
 (defmacro lambda (lambda-list &body body)
-  `(lambda-callback (cl:lambda ,lambda-list ,@body)))
+  "Syntax sugar for (callback (lambda LAMBDA-LIST . BODY)). "
+  `(callback (cl:lambda ,lambda-list ,@body)))
 
 (defun %read-path (stream subchar prefix)
   (declare (ignore subchar))

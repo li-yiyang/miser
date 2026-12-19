@@ -132,8 +132,10 @@ EM_JS(void, exchange, (int op, struct slot *slots, unsigned count), {
         case JS_OP_IN: result = a in b; break;
         case JS_OP_RELEASE: if (a > 1) state.refs.delete(a); result = false; break;
         case JS_OP_CALLBACK:
-            result = function(...values) {
+            result = function callback(...values) {
                 if (state !== Module['miserJffi']) throw new Error('Expired Lisp world');
+                // Events must not re-enter an interpreter suspended in a file operation.
+                if (Module['miserFileWait']) return Module['miserFileWait'].then(() => callback(...values));
                 const previous = state.frame;
                 const frame = state.frame = {values};
                 try {
@@ -143,7 +145,8 @@ EM_JS(void, exchange, (int op, struct slot *slots, unsigned count), {
                 } finally { state.frame = previous; }
             };
             if (typeof FinalizationRegistry !== 'undefined') {
-                if (!state.registry) state.registry = new FinalizationRegistry(id => {
+                if (!state.registry) state.registry = new FinalizationRegistry(function release(id) {
+                    if (Module['miserFileWait']) return Module['miserFileWait'].then(() => release(id));
                     if (state === Module['miserJffi']) _jffi_dispatch(0, id);
                 });
                 state.registry.register(result, a);
