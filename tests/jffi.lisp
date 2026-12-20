@@ -1,6 +1,18 @@
-;;;; Smoke tests for the Wasm JFFI bridge. Run with:
-;;;;   node build/miser-node.js --control-stack-size 16 build/miser.mir -l tests/jffi.lisp
+;;;; make test-jffi runs both this source and its native-compiled tape in Wasm.
 (in-package #:cl-user)
+
+(eval-when (:compile-toplevel)
+  (assert (not (find-package :jffi)))
+  (assert (not (get-dispatch-macro-character #\# #\j)))
+  (require "jffi")
+  (assert (miser-ext:package-locked-p :jffi)))
+
+(assert (miser-ext:package-locked-p :jffi))
+(assert (not (require :jffi)))
+(assert (not (require "jffi")))
+(assert (typep j:*console* 'j:console-stream))
+(assert (eq (two-way-stream-output-stream *debug-io*) j:*console*))
+(assert (not (find-package :dom)))
 
 (assert (eq (find-package :j) (find-package :jffi)))
 (assert (find-package :jffi/console))
@@ -79,9 +91,15 @@
     (j:release obj)))
 (miser-ext:gc :full t)
 
-(require "jffi-dom")
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (require "jffi-dom")
+  (assert (miser-ext:package-locked-p :jffi/dom)))
 (assert (eq (find-package :jffi/dom) (find-package :dom)))
-(assert (not (null (find-symbol "?" :jffi/dom))))
+(assert (fboundp 'dom:?))
+(when (j:eval "typeof document !== 'undefined'")
+  (let ((div (dom:create-div :text "host tape")))
+    (assert (equal (j:oget div "textContent") "host tape"))
+    (assert (dom:? "body"))))
 (assert (not (null (find-symbol "QUERY-SELECT-ALL!" :jffi/dom))))
 
 (format t "~&PASS jffi~%")

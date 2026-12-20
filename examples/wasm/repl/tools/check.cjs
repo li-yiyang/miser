@@ -69,6 +69,10 @@ async function check(run) {
             await wait(pattern, name, start);
         }
         await wait(/CL-USER>$/, 'startup');
+        // Exercise the native Xterm resize event, including its callback arguments.
+        const {cols, rows} = testTerm;
+        testTerm.resize(cols - 1, rows);
+        testTerm.resize(cols, rows);
         if (performance.getEntriesByType('resource').some(r => r.name.endsWith('/ed.tape')))
             throw Error('ED loaded before first use');
         const quit = '\x18\x03';

@@ -3,7 +3,6 @@
 JavaScript FFI for the Miser Wasm build.
 
 ## Packages
-
 + `JFFI` (nickname `J`)
   + `JFFI/CORE` — core JS interop
   + `JFFI/CONSOLE` — JS console as a `character-output-stream` via `miser-gray`
@@ -11,77 +10,7 @@ JavaScript FFI for the Miser Wasm build.
   + lazy DOM module, load with `(require "jffi-dom")`
 
 ## Usage
-
-### Build
-
-```sh
-make www       # browser distribution under build/www/
-make wasm      # just the browser runtime, without the asset manifest
-make wasm-node # node.js: build/miser-node.js, build/miser-node.wasm
-make test-jffi # node.js smoke test
-make test-www  # browser smoke test (requires Playwright with Chromium)
-```
-
-### Browser files
-
-Serve `build/www/` over HTTPS or localhost. Use `application/wasm` for
-`.wasm` and `text/common-lisp` for `.lisp` files. A page may mix external
-and inline scripts; they run in document order. Explicit `Module.arguments`
-or `Module.noInitialRun` disable automatic script execution.
-
-```html
-<script src="js/miser.js" defer></script>
-<script type="text/common-lisp">(require "jffi-dom")</script>
-<script type="text/common-lisp" src="lisp/main.lisp"></script>
-```
-
-The loader resolves `../miser/` relative to the Wasm URL, including under a
-site prefix. In a worker, use `Module.locateFile` to point to `js/` if the
-worker script is elsewhere. The default world is `/miser/miser.mir`.
-
-- `MISER:` names read-only runtime assets. The web world adds `/miser/`
-  to `miser-ext:*module-directories*`. `REQUIRE`, `LOAD` and `PROBE-FILE`
-  materialize a published asset on first access. JFFI and Gray are required
-  during startup; JFFI/DOM is not. Native-only modules, including sockets,
-  are not part of the browser build.
-- `OPFS:` names user files in the origin-private file system. For example,
-  `OPFS:DATA;NOTE.TXT` maps to `/opfs/data/note.txt` at runtime and
-  `miser/home/data/note.txt` in OPFS. Names are indexed at startup, file
-  contents are read on demand, and closing an output stream writes back
-  before returning. Separate tabs do not share a live view of open files.
-
-```lisp
-(ensure-directories-exist "OPFS:DATA;NOTE.TXT")
-(with-open-file (s "OPFS:DATA;NOTE.TXT" :direction :output
-                                      :if-exists :supersede)
-  (write-line "Hello" s))
-;; Also works after reloading the page on the same origin.
-(with-open-file (s "OPFS:DATA;NOTE.TXT") (read-line s))
-```
-
-`miser/cache/` in OPFS holds world and tape bytes keyed by the SHA-256
-hashes embedded in `miser.js`. A missing or corrupt entry is fetched again.
-Publish the loader and its assets together. Clearing site data removes both
-cache and user files. Without OPFS, runtime assets still load from the
-network, but the user directory is read-only.
-
-The browser build uses Asyncify to suspend synchronous Lisp file operations
-while waiting for browser I/O. A browser event callback can load a module
-with `(require "jffi-dom")` or access OPFS. If it suspends, the JavaScript
-caller gets a Promise for the result. Events arriving while Lisp is suspended
-are deferred and also return Promises. Otherwise callbacks return synchronously.
-
-For long-running browser callbacks, set `Module.miserTimeSlice` to a positive
-number of milliseconds before loading the runtime. This opts in to periodically
-yielding to the browser at interpreter safepoints. A callback that yields
-returns a Promise, even without file I/O. The default is off.
-
-A callback invoked synchronously **from Lisp through JavaScript** (for example,
-by `Array.map` inside `j:call`) cannot suspend. Load any modules or files it
-needs before making the call.
-
 ### Values
-
 |Lisp value                                    |JavaScript value   |
 |----------------------------------------------|-------------------|
 |`nil`                                         |`false`            |
@@ -107,7 +36,6 @@ All other JS values (arrays, objects, functions, promises, DOM nodes, symbols,
 BigInts) stay as opaque JFFI references.
 
 ### Reader macro `#j:`
-
 ```lisp
 #j:document              ; globalThis.document
 #j:document:title        ; document.title
@@ -123,9 +51,7 @@ BigInts) stay as opaque JFFI references.
 index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
 
 ## Exported API
-
 ### JFFI
-
 + `(j:eval EXPRESSION)` **Function**
 
   ```lisp
@@ -266,7 +192,6 @@ index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
   ```
 
 ### JFFI/CONSOLE
-
 + `j:console-stream` **Class** — character output stream backed by `console.log`
 
   ```lisp
@@ -290,7 +215,6 @@ index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
   In the Wasm build, the output side of `*debug-io*` is `j:*console*`.
 
 ### JFFI/DOM
-
 ```lisp
 (require "jffi-dom") ; defines JFFI/DOM with nickname DOM
 ```
@@ -370,3 +294,98 @@ index use `j:oget` with a Lisp value, e.g. `(j:oget #j:arr i)`.
   (dom:hide node)    ; node.hidden = true
   (dom:hide node nil) ; node.hidden = false
   ```
+
+## For Agents
+### Build
+```sh
+make www       # browser distribution under build/www/
+make wasm      # just the browser runtime, without the asset manifest
+make wasm-node # node.js: build/miser-node.js, build/miser-node.wasm
+make test-jffi # node.js smoke test
+make test-www  # browser smoke test (requires Playwright with Chromium)
+```
+
+### Cross-compiling
+Use the native Miser VM from the same build as the Wasm runtime. Load
+`tools/wasm-host.lisp` to add `build/modules/wasm/` to `require`'s search
+path for this process only. For example, from the repository root:
+
+```sh
+make build/modules/wasm/jffi-dom.tape
+./build/miser-vm build/miser.mir -l tools/wasm-host.lisp \
+    tools/build-module.lisp build/app.tape app.lisp
+```
+
+Put the dependency before any forms that refer to its packages or use `#j:`:
+
+```lisp
+;; app.lisp
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (require "jffi-dom")) ; use "jffi" instead for JS without DOM
+
+(defun show-title ()
+  (j:call #j:console:log (j:oget (dom:? "title") "textContent")))
+```
+
+This loads the real macros and reader on the host, and makes the Wasm tape
+load DOM before resolving its symbols. The host cannot execute JavaScript:
+keep JS operations out of compile-time evaluation. Publish `app.tape` with
+its module dependencies and load it in Wasm. The public packages `JFFI` and
+`JFFI/DOM` are locked after loading.
+
+### To serve on browser
+Serve `build/www/` over HTTPS or localhost. Use `application/wasm` for
+`.wasm` and `text/common-lisp` for `.lisp` files. A page may mix external
+and inline scripts; they run in document order. Explicit `Module.arguments`
+or `Module.noInitialRun` disable automatic script execution.
+
+```html
+<script src="js/miser.js" defer></script>
+<script type="text/common-lisp">(require "jffi-dom")</script>
+<script type="text/common-lisp" src="lisp/main.lisp"></script>
+```
+
+The loader resolves `../miser/` relative to the Wasm URL, including under a
+site prefix. In a worker, use `Module.locateFile` to point to `js/` if the
+worker script is elsewhere. The default world is `/miser/miser.mir`.
+
+- `MISER:` names read-only runtime assets. The web world adds `/miser/`
+  to `miser-ext:*module-directories*`. `REQUIRE`, `LOAD` and `PROBE-FILE`
+  materialize a published asset on first access. JFFI and Gray are required
+  during startup; JFFI/DOM is not. Native-only modules, including sockets,
+  are not part of the browser build.
+- `OPFS:` names user files in the origin-private file system. For example,
+  `OPFS:DATA;NOTE.TXT` maps to `/opfs/data/note.txt` at runtime and
+  `miser/home/data/note.txt` in OPFS. Names are indexed at startup, file
+  contents are read on demand, and closing an output stream writes back
+  before returning. Separate tabs do not share a live view of open files.
+
+```lisp
+(ensure-directories-exist "OPFS:DATA;NOTE.TXT")
+(with-open-file (s "OPFS:DATA;NOTE.TXT" :direction :output
+                                      :if-exists :supersede)
+  (write-line "Hello" s))
+;; Also works after reloading the page on the same origin.
+(with-open-file (s "OPFS:DATA;NOTE.TXT") (read-line s))
+```
+
+`miser/cache/` in OPFS holds world and tape bytes keyed by the SHA-256
+hashes embedded in `miser.js`. A missing or corrupt entry is fetched again.
+Publish the loader and its assets together. Clearing site data removes both
+cache and user files. Without OPFS, runtime assets still load from the
+network, but the user directory is read-only.
+
+The browser build uses Asyncify to suspend synchronous Lisp file operations
+while waiting for browser I/O. A browser event callback can load a module
+with `(require "jffi-dom")` or access OPFS. If it suspends, the JavaScript
+caller gets a Promise for the result. Events arriving while Lisp is suspended
+are deferred and also return Promises. Otherwise callbacks return synchronously.
+
+For long-running browser callbacks, set `Module.miserTimeSlice` to a positive
+number of milliseconds before loading the runtime. This opts in to periodically
+yielding to the browser at interpreter safepoints. A callback that yields
+returns a Promise, even without file I/O. The default is off.
+
+A callback invoked synchronously **from Lisp through JavaScript** (for example,
+by `Array.map` inside `j:call`) cannot suspend. Load any modules or files it
+needs before making the call.

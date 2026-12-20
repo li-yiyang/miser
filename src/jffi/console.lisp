@@ -4,9 +4,15 @@
 (defpackage #:jffi/console
   (:use #:cl #:jffi)
   (:shadowing-import-from #:jffi #:eval #:lambda)
-  (:local-nicknames (#:gray #:miser-gray)))
+  (:local-nicknames (#:gray #:miser-gray))
+  (:import-from #:miser-ext #:lock-package #:unlock-package))
 
 (in-package #:jffi/console)
+
+;; Both CONSOLE-STREAM and *CONSOLE* belong to JFFI. DEFVAR proclaims
+;; *CONSOLE* special at compile time, before the console tape is loaded.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (unlock-package "JFFI"))
 
 (defclass console-stream (gray:fundamental-character-output-stream)
   ((line :initform (make-string-output-stream) :reader line-buffer)
@@ -59,5 +65,11 @@
   ;; PRINT starts a line but does not end it.
   (pushnew 'finish-console-output miser-sys:*exit-hooks*)
   ;; The debugger also reads commands, so keep the original input side.
-  (setf *debug-io* (make-two-way-stream *debug-io* *console*)))
+  (unless (and (typep *debug-io* 'two-way-stream)
+               (eq (two-way-stream-output-stream *debug-io*) *console*))
+    (setf *debug-io* (make-two-way-stream *debug-io* *console*))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (lock-package "JFFI"))
 (provide "jffi")
+(provide "JFFI")

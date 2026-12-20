@@ -13,7 +13,7 @@
   ;; Keep the initial parse bounded on large files. Finish the top-level
   ;; form crossing the viewport; resume from that boundary when scrolling.
   (let ((ip::*last-line* (max (c:line-number (edit:point buffer))
-                              (+ (top *window*) (js-oget *terminal* "rows")))))
+                              (+ (top *window*) (j:oget *terminal* "rows")))))
     (handler-case (ip:update analyzer)
       ;; Recoverable syntax errors are wads. A parser failure must not
       ;; leave ED unable to redraw the buffer or return to the REPL.

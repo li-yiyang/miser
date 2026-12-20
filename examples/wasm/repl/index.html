@@ -59,16 +59,7 @@ var Module = (() => {
     }
     term.focus();
 
-    // Arrow functions deliberately ignore `this`, so Lisp can call the
-    // extracted method functions through JFFI without a receiver.
-    window.miserTerminal = {
-        get rows() { return term.rows; },
-        get cols() { return term.cols; },
-        write: text => term.write(String(text)),
-        onData: callback => term.onData(callback),
-        onResize: callback => term.onResize(() => callback()),
-        focus: () => term.focus()
-    };
+    window.miserTerminal = term;
 
     return {
         // Keep the terminal responsive during long REPL evaluations.

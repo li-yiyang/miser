@@ -4,6 +4,7 @@
 ROOT := $(abspath ../../..)
 WWW := build/www
 VM := ./build/miser-vm build/miser.mir
+WASM_VM := $(VM) -l tools/wasm-host.lisp
 MODULES := build/modules/miser-gray.tape build/modules/miser-term.tape \
            build/modules/wasm/jffi.tape build/modules/wasm/jffi-dom.tape
 SBCL ?= sbcl
@@ -30,8 +31,8 @@ build/sources: tools/sources.lisp tools/fetch.sh tools/text.editing.patch tools/
 	$(SBCL) --script tools/sources.lisp > $@.tmp
 	mv $@.tmp $@
 
-build/repl.tape: src/repl.lisp
-	cd $(ROOT) && $(VM) tools/build-module.lisp "$(abspath $@)" examples/wasm/repl/src/repl.lisp
+build/repl.tape: src/repl.lisp $(ROOT)/tools/wasm-host.lisp $(ROOT)/build/modules/wasm/jffi.tape
+	cd $(ROOT) && $(WASM_VM) tools/build-module.lisp "$(abspath $@)" examples/wasm/repl/src/repl.lisp
 
 # Keep dependency builds cached while editing the frontend. No build-host
 # paths in the library code, and no ASDF or extra requests on first use.
@@ -46,7 +47,7 @@ build/ip.tape: build/core.tape tools/spell.lisp
 
 EDITOR := src/ed.lisp src/syntax.lisp src/completion.lisp
 build/ed.tape: $(EDITOR) build/ip.tape build/repl.tape
-	cd $(ROOT) && $(VM) -l "$(abspath build/repl.tape)" -l "$(abspath build/core.tape)" \
+	cd $(ROOT) && $(WASM_VM) -l "$(abspath build/repl.tape)" -l "$(abspath build/core.tape)" \
 		-l "$(abspath build/ip.tape)" tools/build-module.lisp "$(abspath build/frontend.tape)" \
 		$(addprefix examples/wasm/repl/,$(EDITOR))
 	cd $(ROOT) && $(VM) -e '(miser-ext:concatenate-tapes "$(abspath $@)" (list "$(abspath build/core.tape)" "$(abspath build/ip.tape)" "$(abspath build/frontend.tape)") :if-exists :supersede)'

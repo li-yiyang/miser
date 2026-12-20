@@ -282,8 +282,12 @@ test-lisp: build/miser-vm
 	$(SBCL) --script tests/lisp/build.lisp
 	./build/miser-vm --control-stack-size 16 build/test.mir
 
-test-jffi: wasm-node
+build/test-jffi.tape: $(JFFI_MODULES) tests/jffi.lisp tools/wasm-host.lisp tools/build-module.lisp
+	./build/miser-vm build/miser.mir -l tools/wasm-host.lisp tools/build-module.lisp $@ tests/jffi.lisp
+
+test-jffi: wasm-node build/test-jffi.tape
 	node build/miser-node.js --control-stack-size 16 build/miser.mir -l tests/jffi.lisp
+	node build/miser-node.js --control-stack-size 16 build/miser.mir -l build/test-jffi.tape
 
 # Save a program stripped at levels 1 and 2 as worlds, and at level 3 as an
 # executable, and run what was saved.

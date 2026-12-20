@@ -1,3 +1,7 @@
+;; DEFPACKAGE shadows EVAL and LAMBDA even on an explicit reload.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (when (find-package :jffi) (miser-ext:unlock-package :jffi)))
+
 (defpackage #:jffi
   (:use #:cl)
   (:shadow #:eval #:lambda)
@@ -89,7 +93,10 @@
   (%reference '(1))
   "JavaScript undefined value. ")
 
-(defvar *global*    nil)
+(defvar *global* nil)
+
+;; Map monotonically increasing callback IDs to Lisp functions. ID zero
+;; is reserved for the JS finalizer's removal notifications.
 (defvar *callbacks* (make-hash-table))
 (defvar *next-callback* 0)
 
@@ -324,7 +331,13 @@ Parameters:
 
 (defun %initialize ()
   (%primitive 'jffi +js-init+ #'%dispatch)
-  (setf *global* (%js +js-global+))
-  (set-dispatch-macro-character #\# #\j #'%read-path))
+  (setf *global* (%js +js-global+)))
+
+;; #j: expands into Lisp code even when compiling without a JS runtime.
+(set-dispatch-macro-character #\# #\j #'%read-path)
 
 (when (%primitive 'jffi nil nil) (%initialize))
+
+;; Console completes the public API before providing the module.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (miser-ext:lock-package "JFFI"))

@@ -3,7 +3,7 @@
   (:use #:cl)
   (:local-nicknames (#:base #:second-climacs-base) (#:edit #:text.editing)
                     (#:c #:cluffer) (#:term #:miser-term) (#:ip #:incrementalist))
-  (:import-from #:repl #:*terminal* #:*escape* #:js-oget #:emit))
+  (:import-from #:repl #:*terminal* #:*escape* #:emit))
 (in-package #:repl-ed)
 
 (defclass terminal-window ()
@@ -236,11 +236,11 @@
 (declaim (ftype function visible-styles form-source complete-symbol complete-answer
                 syntax-hint syntax-cache context-symbol lookup-symbol signature indent-for-tab-command))
 
-(defun help-page-size () (max 1 (- (js-oget *terminal* "rows") 2)))
+(defun help-page-size () (max 1 (- (j:oget *terminal* "rows") 2)))
 
 (defmethod base:update-window-from-view ((window terminal-window) (view base:view))
-  (let* ((rows (max 3 (js-oget *terminal* "rows")))
-         (cols (max 1 (js-oget *terminal* "cols")))
+  (let* ((rows (max 3 (j:oget *terminal* "rows")))
+         (cols (max 1 (j:oget *terminal* "cols")))
          (help-lines (min (length *help*) (- rows 2)))
          (height (- rows 1 (max 1 help-lines))) (buffer (buffer)) (point (point))
          (lines (c:line-count buffer)) (line (c:line-number point))
@@ -409,7 +409,7 @@
 
 (defun help-lines (text)
   ;; Wrap documentation in terminal cells, without writing raw control codes.
-  (let ((width (max 1 (js-oget *terminal* "cols"))) (start 0) (col 0) lines)
+  (let ((width (max 1 (j:oget *terminal* "cols"))) (start 0) (col 0) lines)
     (loop for ch across text for i from 0
           do (when (or (char= ch #\Newline) (> (+ col (cell-width ch col)) width))
                (push (subseq text start i) lines)
@@ -443,7 +443,7 @@
     ((10 13) (perform 'edit:insert-item #\Newline))
     (11 (perform 'edit:delete edit:semi-line :forward))
     (12 (setf (top *window*) (max 0 (- (c:line-number (point))
-                                         (floor (js-oget *terminal* "rows") 2)))))
+                                         (floor (j:oget *terminal* "rows") 2)))))
     (14 (move edit:line :forward))
     (16 (move edit:line :backward))
     (19 (ask "Search: " (lambda (s) (perform 'text.editing.search:search s :forward))))
@@ -455,7 +455,7 @@
 
 (defun mouse (parameters)
   (destructuring-bind (button x y) parameters
-    (let* ((height (- (js-oget *terminal* "rows") 2)) (lines (c:line-count (buffer)))
+    (let* ((height (- (j:oget *terminal* "rows") 2)) (lines (c:line-count (buffer)))
            (top (top *window*)) (row (+ top y -1)))
       (cond ((and (member button '(0 32)) (<= 1 y height) (< row lines) (plusp x))
              (if (= button 32) (extend-selection) (edit:deactivate-mark (site)))

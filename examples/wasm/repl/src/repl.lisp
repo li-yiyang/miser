@@ -16,31 +16,8 @@ by the browser terminal."))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (require "miser-term")
-  (require "miser-gray"))
-
-;;;; JFFI access without requiring the JFFI package at compile time
-
-(defun jffi-function (name)
-  "Return the JFFI function named NAME, loaded in the browser world."
-  (let ((symbol (find-symbol name "JFFI")))
-    (unless (and symbol (fboundp symbol))
-      (error "JFFI function ~A is not available; load the jffi module first." name))
-    (symbol-function symbol)))
-
-(defun js-eval (source)
-  (funcall (jffi-function "EVAL") source))
-
-(defun js-oget (object &rest properties)
-  (apply (jffi-function "OGET") object properties))
-
-(defun js-call (function &rest arguments)
-  (apply (jffi-function "CALL") function arguments))
-
-(defun js-callback (function)
-  (funcall (jffi-function "CALLBACK") function))
-
-(defun js-release (reference)
-  (funcall (jffi-function "RELEASE") reference))
+  (require "miser-gray")
+  (require "jffi"))
 
 ;;;; Terminal state
 
@@ -103,7 +80,7 @@ by the browser terminal."))
 
 (defun terminal-write (string)
   "Write STRING to the browser terminal."
-  (js-call (js-oget *terminal* "write") string)
+  (j:call (j:oget *terminal* "write") string)
   nil)
 
 (defun emit (string)
@@ -440,8 +417,9 @@ Xterm's EventEmitter always supplies a second, undefined argument."
       (emit (prompt-string))))
   nil)
 
-(defun handle-resize ()
+(defun handle-resize (event &optional ignored)
   "Redraw the prompt and current input after a terminal resize."
+  (declare (ignore event ignored))
   (handler-case (if *editor* (funcall *editor* :draw) (redraw-after-resize))
     (error (condition)
       (emit (format nil "~C~C; Resize error: ~A~%" #\Return #\Newline condition))))
@@ -451,11 +429,8 @@ Xterm's EventEmitter always supplies a second, undefined argument."
 
 (defun main ()
   "Attach the REPL to the xterm terminal supplied by index.html."
-  (require "jffi")
-  (require "miser-term")
-  (require "miser-gray")
-  (setq *terminal* (js-oget (js-eval "globalThis") "miserTerminal"))
-  (unless *terminal*
+  (setq *terminal* #j:miserTerminal)
+  (when (or (eq *terminal* j:+undefined+) (eq *terminal* j:+null+))
     (error "index.html did not define globalThis.miserTerminal."))
   (setq *line* (make-array 32 :element-type 'character :fill-pointer 0 :adjustable t)
         *cursor* 0
@@ -465,11 +440,11 @@ Xterm's EventEmitter always supplies a second, undefined argument."
         *escape-state* 0
         *output-stream* (make-instance 'terminal-stream)
         *current-package* (or (find-package "CL-USER") *package*))
-  (setq *on-data* (js-callback #'handle-input-string)
-        *on-resize* (js-callback #'handle-resize))
-  (js-call (js-oget *terminal* "onData") *on-data*)
-  (js-call (js-oget *terminal* "onResize") *on-resize*)
-  (js-call (js-oget *terminal* "focus"))
+  (setq *on-data* (j:callback #'handle-input-string)
+        *on-resize* (j:callback #'handle-resize))
+  (j:call (j:oget *terminal* "onData") *on-data*)
+  (j:call (j:oget *terminal* "onResize") *on-resize*)
+  (j:call (j:oget *terminal* "focus"))
   (clear-screen)
   (draw-line)
   nil)

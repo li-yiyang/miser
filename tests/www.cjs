@@ -28,7 +28,7 @@ const server = http.createServer((req, res) => {
         <script type="text/common-lisp">(assert (= *order* 2)) (format t "~&PASS~%")</script>`);
     if (path === 'lisp/main.lisp') return send('text/common-lisp', `
         (assert (= *order* 1)) (incf *order*)
-        (assert (find-package :jffi)) (assert (not (find-package :dom)))
+        (assert (miser-ext:package-locked-p :jffi)) (assert (not (find-package :dom)))
         (assert (probe-file "MISER:MISER.MIR"))
         (assert (not (probe-file "MISER:MISER-SOCKET.TAPE")))
         ${program}`);
@@ -130,7 +130,11 @@ async function test(browser) {
     await run(`
         (assert (not (probe-file "OPFS:DATA;TEST.TXT")))
         (delete-file "OPFS:DATA;OTHER.TXT")
-        (load "MISER:JFFI-DOM.TAPE") (assert (find-package :dom))`, []);
+        (let ((debug-io *debug-io*))
+          (load "MISER:JFFI.TAPE")
+          (assert (eq *debug-io* debug-io))
+          (assert (miser-ext:package-locked-p :jffi)))
+        (load "MISER:JFFI-DOM.TAPE") (assert (miser-ext:package-locked-p :dom))`, []);
     // Damage a cached entry. Only that asset should be fetched again.
     await page.evaluate(async () => {
         const root = await navigator.storage.getDirectory();

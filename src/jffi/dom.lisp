@@ -1,5 +1,7 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (require "jffi"))
+  (require "jffi")
+  ;; Allow explicit reloads of the DOM tape.
+  (when (find-package :jffi/dom) (miser-ext:unlock-package :jffi/dom)))
 
 (defpackage #:jffi/dom
   (:nicknames #:dom)
@@ -95,4 +97,5 @@
 (defun hide (node &optional (hidden t))
   (setf (j:oget node "hidden") (not (null hidden))))
 
+(miser-ext:lock-package :jffi/dom)
 (provide "jffi-dom")
