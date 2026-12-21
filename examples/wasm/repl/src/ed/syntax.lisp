@@ -1,5 +1,5 @@
 ;;;; Common Lisp support. Incrementalist owns the parse tree and change tracking.
-(in-package #:repl-ed)
+(in-package #:repl/ed)
 
 ;; Let Eclector parse #. (disabling its reader macro is a hard error),
 ;; but never run Incrementalist's test-only evaluator or evaluate user text.
@@ -13,14 +13,14 @@
   ;; Keep the initial parse bounded on large files. Finish the top-level
   ;; form crossing the viewport; resume from that boundary when scrolling.
   (let ((ip::*last-line* (max (c:line-number (edit:point buffer))
-                              (+ (top *window*) (j:oget *terminal* "rows")))))
+                              (+ (window-top *window*) (window-height *window*)))))
     (handler-case (ip:update analyzer)
       ;; Recoverable syntax errors are wads. A parser failure must not
       ;; leave ED unable to redraw the buffer or return to the REPL.
       (error (condition)
         (reinitialize-instance (base:view *window*) :analyzer
                                (make-instance 'base:null-analyzer :buffer buffer))
-        (setf *hint* (format nil "Analysis disabled: ~A" condition))))))
+        (setf (ui-hint *ui*) (format nil "Analysis disabled: ~A" condition))))))
 
 (defmethod base:update-view-from-analyzer ((view base:view) (analyzer ip:analyzer)))
 
@@ -73,7 +73,7 @@
                  (let* ((text (ip:line-contents cache line))
                         (head (first (ip:children wad))) (arg (second (ip:children wad)))
                         (op (token-symbol (car (cst:raw wad))))
-                        (open (display-text text nil 0 most-positive-fixnum (ip:start-column wad)))
+                        (open (measure-text *window* text (ip:start-column wad)))
                         (base (+ open (gethash line shifts 0))))
                    (return
                      (cond (closing-p base)
@@ -82,27 +82,27 @@
                                  (typep arg 'ip:cst-wad)
                                  (or (eq op 'if) (not (or (macro-function op) (special-operator-p op)))))
                             (+ (gethash line shifts 0)
-                               (display-text text nil 0 most-positive-fixnum (ip:start-column arg))))
+                               (measure-text *window* text (ip:start-column arg))))
                            (t (+ base +tab-width+)))))))
         finally (return 0)))
 
-(defun indent-for-tab-command ()
+(define-command indent-for-tab-command ()
   (multiple-value-bind (begin end) (region)
     (let* ((first (c:line-number (or begin (point))))
            (last (if end (- (c:line-number end) (if (c:beginning-of-line-p end) 1 0)) first))
            (cache (syntax-cache nil last)) (shifts (make-hash-table)))
       (if (and (not cache) (not begin))
-          (let ((col (display-text (line-text (buffer) first) nil 0 most-positive-fixnum
+          (let ((col (measure-text *window* (buffer-line-text (buffer) first)
                                    (c:cursor-position (point)))))
-            (loop repeat (cell-width #\Tab col) do (perform 'edit:insert-item #\Space)))
+            (loop repeat (cell-width *window* #\Tab col) do (perform 'edit:insert-item #\Space)))
           ;; Use one parse snapshot. Account for earlier lines shifted by this
           ;; command; Cluffer keeps point and mark attached during edits.
           (edit:with-temporary-cursor (cursor (buffer))
             (loop for row from first to last
-                  for text = (line-text (buffer) row)
+                  for text = (buffer-line-text (buffer) row)
                   for n = (or (position-if-not (lambda (ch) (find ch '(#\Space #\Tab))) text)
                               (length text))
-                  for old = (display-text text nil 0 most-positive-fixnum n)
+                  for old = (measure-text *window* text n)
                   for indent = (cond ((and begin (= n (length text))) nil)
                                      ((not cache) (+ old +tab-width+))
                                      (t (indentation cache row (and (< n (length text))
@@ -145,22 +145,22 @@
 
 (defun wad-style (wad)
   (typecase wad
-    (ip:comment-wad "[0;32m")
-    (ip:ignored-wad "[0;2m")
-    (ip:word-wad (when (ip:misspelled wad) "[0;4;33m"))
+    (ip:comment-wad :comment)
+    (ip:ignored-wad :ignored)
+    (ip:word-wad (when (ip:misspelled wad) :spelling))
     (ip:atom-wad
      (let ((value (cst:raw wad)))
        (typecase value
-         (number "[0;36m") (string "[0;33m")
+         (number :number) (string :string)
          (ip:symbol-token
-          (cond ((equal (ip:package-name value) "KEYWORD") "[0;35m")
+          (cond ((equal (ip:package-name value) "KEYWORD") :keyword)
                 ((equal (ip:package-name value) "COMMON-LISP")
                  (let ((symbol (find-symbol (ip:name value) :cl)))
                    (if (or (special-operator-p symbol) (macro-function symbol))
-                       "[0;1;94m" "[0;94m"))))))))))
+                       :operator :common-lisp))))))))))
 
 (defun visible-styles (analyzer top limit)
-  ;; Source columns are character indices. DISPLAY-TEXT handles terminal cells.
+  ;; Source columns are character indices. The port handles display units.
   (unless (typep analyzer 'ip:analyzer) (return-from visible-styles nil))
   (let ((cache (ip:cache analyzer)) (rows (make-array (- limit top) :initial-element nil))
         (row (c:line-number (point))) (col (c:cursor-position (point))))
@@ -189,12 +189,12 @@
                                 (null (ip:errors wad))
                                 (eql #\( (char (ip:line-contents cache first) start))
                                 (eql #\) (char (ip:line-contents cache last) (1- end))))
-                       (paint first start (1+ start) "[0;7m")
-                       (paint last (1- end) end "[0;7m"))
+                       (paint first start (1+ start) :match)
+                       (paint last (1- end) end :match))
                      (dolist (err (ip:errors wad))
                        (if (typep (ip:condition err) 'eclector.reader:missing-delimiter)
-                           (paint first start (1+ start) "[0;4;31m")
+                           (paint first start (1+ start) :error)
                            (paint (ip:absolute-start-line err) (ip:start-column err)
-                                  (max (1+ (ip:start-column err)) (ip:end-column err)) "[0;4;31m"))))))))
+                                  (max (1+ (ip:start-column err)) (ip:end-column err)) :error))))))))
       (ip:map-wads-and-spaces cache top (1- limit) #'visit (constantly nil)))
     rows))

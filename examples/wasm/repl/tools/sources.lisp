@@ -29,11 +29,13 @@
     (format out ") ~S)~%" (uiop:read-file-string
                           (asdf:system-relative-pathname "spell" "english.LICENSE")))))
 
-(let ((base (sources "second-climacs-base")))
-  (format t "~{~S~%~}" base)
+(let ((core (remove-duplicates (append (sources "second-climacs-base")
+                                       (sources "second-climacs-command"))
+                               :test #'equal :from-end t)))
+  (format t "~{~S~%~}" core)
   (with-open-file (out "build/lisp-sources" :direction :output :if-exists :supersede)
     (dolist (path (sources "incrementalist"))
-      (unless (member path base :test #'equal)
+      (unless (member path core :test #'equal)
         (when (equal path (namestring (asdf:system-relative-pathname "spell" "english.lisp")))
           (format out "~S~%~S~%" (namestring (truename "build/words.lisp"))
                   (namestring (truename "tools/spell.lisp"))))

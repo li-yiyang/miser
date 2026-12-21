@@ -46,10 +46,8 @@ look in the read-only `/miser/` tree. New files default to OPFS.
 | `M-.`, `C-x C-e`, `C-M-x` | Visit symbol, evaluate previous or current top-level form |
 
 `C-` is Control. Use Option on macOS (Alt elsewhere), or Escape as a Meta
-prefix. Option still types Unicode at the REPL. `M-x` accepts `list-buffers`,
-`switch-to-buffer`, `kill-current-buffer`, `find-file`, `save-buffer`,
-`write-file`, `complete-symbol`, `indent-for-tab-command`, `evaluate-buffer-in-repl`, and `quit`.
-Evaluation uses the REPL package.
+prefix. Option still types Unicode at the REPL. Use `M-x` and Tab to discover
+commands, including the ones you define. Evaluation uses the REPL package.
 
 Scratch, interactive definitions, and `.lisp`, `.lsp`, `.cl`, and `.asd` files
 use Incrementalist directly. It parses through the visible top-level forms
@@ -69,9 +67,66 @@ form, aligning continuation arguments or indenting bodies by two spaces.
 Typing replaces a highlighted region. Plain movement clears a Shift or mouse
 selection; use `C-Space` to keep extending the region with ordinary movement.
 
-## Browser check
+## Define a command
 
-After `make`, run `node tools/check.cjs chrome` (requires Playwright and its
+Open `(ed)` once and leave with `C-x C-c` **before** reading forms that name
+`repl/ed:`. The package lives in the lazy editor tape. At the REPL, try:
+
+```lisp
+(repl/ed:define-command insert-todo ()
+  (repl/ed:insert-text ";; TODO: "))
+(repl/ed:bind-key '((:control #\c) #\t) 'insert-todo)
+(ed)
+```
+
+Type `C-c t` or `M-x insert-to`, Tab, Enter. Both replace any active selection
+and mark the buffer modified. Redefine the same symbol to change both paths.
+Use `(repl/ed:unbind-key '((:control #\c) #\t))` to remove just the binding.
+A sequence is a list of gestures: characters, named keys like `:left`, or
+lists like `(:shift :left)` and `(:meta #\x)`. A prefix is a keymap. `C-g`
+cancels a prefix or prompt. Commands and bindings live until page reload.
+
+`define-command` defines a zero-argument Second Climacs command. Names are
+case-insensitive and must be unique across packages. `command-names` lists
+them and `execute-command` accepts the name string or the registered symbol.
+Inside a command, `current-window`, `current-view`, `buffer`, `site` and `point`
+access the active editing context. Use `insert-text` for normal insertion.
+Commands change editor state; they need not refresh the display. For the
+default bindings see [commands.lisp](src/ed/commands.lisp).
+
+## Window and port protocol
+
+`repl/ed` re-exports the [GUI protocol](src/ed/gui.lisp). To add a port,
+subclass `window`, implement `activate-window`, `deactivate-window`,
+`cell-width`, `present-lines` and `draw-line`, and call
+`(repl/ed:register-port :my-port 'my-window)`. Set `repl/ed:*port*` before
+starting a session. The only shipped port is [`:xterm`](src/ed/xterm.lisp).
+`start` attaches a view and `quit` detaches it without discarding buffers.
+
+Activation receives a window and a function taking one `make-event` record.
+Initialize `window-width` and `window-height`, send `:key`, `:pointer`
+(click/drag), or `:scroll` events and finish an input batch with `:redraw`.
+`:resize` carries width and height and triggers redisplay itself. Deactivation
+must disconnect input and restore modes, even after a partial activation.
+
+`present-lines` receives the window, the full list of visible lines and one
+projected cursor. Replace the previous frame, including newly empty rows.
+`line-source` indexes logical buffer lines; `line-x`, `line-y`, `line-width`
+and `line-height` use display units (cells and rows in xterm). All coordinates
+are zero-based. Override `source-line-height` for multi-row content. `hit-test`
+uses these spans and the same width rules as drawing, ignoring non-text
+lines. Styles use character indices, not cell offsets. The editing point
+remains on the buffer's primary site; the display cursor can follow a prompt.
+
+## Checks
+
+After `make`, run `make check-ed` here to exercise the recording port, layout,
+command registration and event dispatch on native Miser without JavaScript.
+The pinned Second Climacs Command system warns about an undefined
+`INVOKE-COMMAND` in its unused invocation helpers. ED calls the command
+generic functions directly.
+
+Run `node tools/check.cjs chrome` (requires Playwright and its
 Chrome for Testing install, or set `CHROME` to the browser executable) and
 `node tools/check.cjs safari` (opens a Safari tab on macOS). Both use a fresh
 loopback origin, check Xterm input, syntax colors, completion and OPFS, and time

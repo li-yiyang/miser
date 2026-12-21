@@ -88,7 +88,16 @@ async function check(run) {
         await wait(/M-x$/);
         await send('list-bu\t', /M-x list-buffers$/);
         await send('\r', /\*Scratch\*$/);
-        await send('; hello\r; 世界\x1b[D!', /世!界/);
+        // A whole input batch, including a cursor key, produces one terminal write.
+        const write = testTerm.write;
+        let writes = 0;
+        testTerm.write = function (...args) { writes++; return write.apply(this, args); };
+        try {
+            await send('; hello\r; 世界\x1b[D!', /世!界/);
+        } finally {
+            testTerm.write = write;
+        }
+        if (writes !== 1) throw Error('Expected one frame, got ' + writes);
         if (testTerm.modes.mouseTrackingMode !== 'drag') throw Error('ED mouse tracking off');
         const surface = testTerm.element.querySelector('.xterm-screen');
         const rect = surface.getBoundingClientRect();
@@ -120,6 +129,13 @@ async function check(run) {
         await send('(ed)\r', /\(\+ 40 2/);
         await send(')\x1bxevaluate-buffer-in-repl\r', /42\s+CL-USER>$/);
         await send('(ed)\r', fresh);
+        // Evaluation may re-enter ED before the original command returns.
+        await send('(ed)', /\(ed\)\s+\*\* \*Scratch\*/);
+        await send('\x03\x03', fresh);
+        await send('; new-work', /new-work/);
+        await send(quit, /CL-USER>$/);
+        await send('(ed)\r', /; new-work\s+\*\* \*Scratch\*/);
+        await send('\x01\x0b', /\*\* \*Scratch\*\s+L2 C0/);
         await send('; hello worlld\r(list :ok 42 "hello"', /L3 C20/);
         await wait(/\(list &rest objects\)$/);
         await send('\x08fcar\r', /Return the car of LIST\.$/);
@@ -143,7 +159,7 @@ async function check(run) {
         if (!b.getLine(b.cursorY + 1).translateToString().includes('MAPCAR'))
             throw Error('No completions under cursor');
         await send('\x01;\x1b/', /No symbol at point/);
-        await send('\x05\r#.(error "do not run")\r(in-package :repl-ed) (visib\x1b/', /visible-styles/);
+        await send('\x05\r#.(error "do not run")\r(in-package :repl/ed) (visib\x1b/', /visible-styles/);
         await send(quit, /CL-USER>$/);
         await send('(defun square (n) (* n n))\r(ed \'square)\r', /^\(defun square/);
         if (!cell(0, 1).isBold()) throw Error('Expected DEFUN highlighting');
@@ -199,6 +215,35 @@ async function check(run) {
         await send('(list 1)', /L1 C8/);
         if (!cell(0, 1).isFgDefault()) throw Error('Lisp colors in plain text');
         await send('\tX\tY', /\(list 1\)  X Y/);
+        await send(quit, /CL-USER>$/);
+        // Define from CL-USER after lazy loading. The binding must follow redefinition.
+        await send('(repl/ed:define-command insert-todo () (repl/ed:insert-text "TODO"))\r' +
+                   "(repl/ed:bind-key '((:control #\\c) #\\t) 'insert-todo)\r" +
+                   '(ed "commands.txt")\r', /commands\.txt\s+L1 C0/);
+        await send('\x1bxinsert-to\t', /M-x insert-todo$/);
+        await send('\r\x03t', /^TODOTODO/);
+        await send('\x18\x07b', /^TODOTODOb/);
+        await send('\x1bxmissing-command\r', /Unknown command/);
+        await send(quit, /CL-USER>$/);
+        await send('(repl/ed:define-command insert-todo () (repl/ed:insert-text "!"))\r' +
+                   '(ed "commands.txt")\r', /^TODOTODOb/);
+        await send('\x03t', /^TODOTODOb!/);
+        await send('\x1b[', /^TODOTODOb!/);
+        await send('D?', /^TODOTODOb\?!/);
+        await send('\x1bxinsert-t', /M-x insert-t$/);
+        testTerm.resize(32, 6);
+        await wait(/M-x insert-t$/);
+        if (b.cursorY !== 5 || b.cursorX !== 12) throw Error('Prompt lost on resize');
+        testTerm.resize(cols, rows);
+        await send('\x07', /Quit$/);
+        await send(quit, /CL-USER>$/);
+        await send("(ed 'repl/ed:insert-text)\r", /examples\/wasm\/repl\/src\/ed\/ed\.lisp\s+L\d+ C0/);
+        if (!screen().includes('(defun insert-text')) throw Error('ED source not at definition');
+        await send(quit, /CL-USER>$/);
+        await send('(repl/ed:define-command insert-escape () ' +
+                   '(repl/ed:insert-text (format nil "~C[2J" (code-char 27))))\r' +
+                   '(ed "escape.txt")\r', /escape\.txt\s+L1 C0/);
+        await send('\x1bxinsert-escape\r', /^\?\[2J/);
         await send(quit, /CL-USER>$/);
         return times;
     };

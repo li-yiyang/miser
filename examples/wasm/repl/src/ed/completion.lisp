@@ -1,5 +1,5 @@
 ;;;; Completion at point and in the echo area. Never READ or intern a prefix.
-(in-package #:repl-ed)
+(in-package #:repl/ed)
 
 (defun completion (prefix names)
   ;; The first and last matches bound the common prefix of the whole set.
@@ -9,10 +9,10 @@
                                        names) #'string-lessp))
          (first (car matches)) (last (car (last matches)))
          (end (and first (or (mismatch first last :test #'char-equal) (length first)))))
-    (cond ((null first) (setf *hint* "No match"))
+    (cond ((null first) (setf (ui-hint *ui*) "No match"))
           ((cdr matches)
-           (setf *hint* (format nil "~D matches" (length matches))
-                 *choices* (format nil " ~{~A~^  ~} " (subseq matches 0 (min 12 (length matches)))))))
+           (setf (ui-hint *ui*) (format nil "~D matches" (length matches))
+                 (ui-choices *ui*) (format nil " ~{~A~^  ~} " (subseq matches 0 (min 12 (length matches)))))))
     (when first (subseq first 0 end))))
 
 (defun symbol-parts (text package)
@@ -41,7 +41,7 @@
       (multiple-value-bind (symbol status) (find-symbol (string-upcase text) pkg)
         (when (or (not external) (eq status :external)) symbol)))))
 
-(defun complete-symbol ()
+(define-command complete-symbol ()
   (let* ((cache (syntax-cache)) (point (point))
          (line (c:line-number point)) (col (c:cursor-position point)))
     (when (and cache (plusp col))
@@ -53,9 +53,9 @@
               (unless (find-if (lambda (ch) (find ch "|\\")) text)
                 (let ((suffix (symbol-suffix text (or (ip:state-value wad '*package*)
                                                      repl::*current-package*))))
-                  (when suffix (loop for ch across suffix do (perform 'edit:insert-item ch)))
+                  (when suffix (insert-text suffix))
                   (return-from complete-symbol))))))))
-    (setf *hint* "No symbol at point")))
+    (setf (ui-hint *ui*) "No symbol at point")))
 
 (defun complete-file (text)
   (let* ((start (1+ (or (position #\/ text :from-end t) -1)))
@@ -69,10 +69,10 @@
                                                 (enough-namestring file dir))))))
 
 (defun complete-answer ()
-  (setf *answer*
-        (or (case *completion*
-              (:command (completion *answer* (mapcar #'string-downcase *commands*)))
-              (:buffer (completion *answer* (mapcar #'name (base:views *application*))))
-              (:symbol (concatenate 'string *answer* (symbol-suffix *answer* repl::*current-package*)))
-              (:file (complete-file *answer*)))
-            *answer*)))
+  (setf (ui-answer *ui*)
+        (or (case (ui-completion *ui*)
+              (:command (completion (ui-answer *ui*) (command-names)))
+              (:buffer (completion (ui-answer *ui*) (mapcar #'name (base:views *application*))))
+              (:symbol (concatenate 'string (ui-answer *ui*) (symbol-suffix (ui-answer *ui*) repl::*current-package*)))
+              (:file (complete-file (ui-answer *ui*))))
+            (ui-answer *ui*))))

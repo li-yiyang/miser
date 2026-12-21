@@ -9,7 +9,7 @@ MODULES := build/modules/miser-gray.tape build/modules/miser-term.tape \
            build/modules/wasm/jffi.tape build/modules/wasm/jffi-dom.tape
 SBCL ?= sbcl
 
-.PHONY: all site assets clean
+.PHONY: all site assets check-ed clean
 all: site
 
 site:
@@ -45,7 +45,8 @@ build/ip.tape: build/core.tape tools/spell.lisp
 		-e '(setf miser-ext:*source-tracking-policy* nil)' tools/build-module.lisp \
 		"$(abspath $@)" < "$(abspath build/lisp-sources)"
 
-EDITOR := src/ed.lisp src/syntax.lisp src/completion.lisp
+EDITOR := src/ed/gui.lisp src/ed/ed.lisp src/ed/syntax.lisp src/ed/completion.lisp \
+          src/ed/commands.lisp src/ed/xterm.lisp
 build/ed.tape: $(EDITOR) build/ip.tape build/repl.tape
 	cd $(ROOT) && $(WASM_VM) -l "$(abspath build/repl.tape)" -l "$(abspath build/core.tape)" \
 		-l "$(abspath build/ip.tape)" tools/build-module.lisp "$(abspath build/frontend.tape)" \
@@ -59,11 +60,15 @@ assets: build/miser.mir build/ed.tape
 	cp $(ROOT)/build/web/miser.wasm $(WWW)/js/
 	cp $(addprefix $(ROOT)/,$(MODULES)) build/miser.mir build/repl.tape build/ed.tape $(WWW)/miser/
 	# Keep recorded source paths relative to MISER:.
-	cd $(ROOT) && tar cf - src/*.lisp src/*/*.lisp examples/wasm/repl/src/*.lisp | \
+	cd $(ROOT) && tar cf - src/*.lisp src/*/*.lisp examples/wasm/repl/src/*.lisp examples/wasm/repl/src/ed/*.lisp | \
 		tar xf - -C "$(abspath $(WWW))/miser"
 	node $(ROOT)/tools/web-assets.cjs $(ROOT)/build/web/miser.js \
 		$(WWW)/miser/* > $(WWW)/js/miser.js
 	cd build/deps && tar czf ../www/ed-sources.tar.gz */
+
+check-ed: build/ed.tape
+	cd $(ROOT) && $(WASM_VM) -l "$(abspath build/repl.tape)" -l "$(abspath build/ed.tape)" \
+		-l examples/wasm/repl/tools/check-ed.lisp
 
 clean:
 	rm -rf build

@@ -227,6 +227,9 @@ by the browser terminal."))
                            (format nil "~A[~DD" *escape* width)
                            "")))))
 
+(defun resume-prompt ()
+  (when (and *terminal* (not *editor*)) (draw-line)))
+
 (defun insert-character (character)
   (let ((length (length *line*)))
     (vector-push-extend #\Space *line*)
